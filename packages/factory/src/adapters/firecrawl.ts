@@ -100,8 +100,12 @@ export function isDisambiguationText(text: string): boolean {
   return DISAMBIGUATION_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+const ZERO_WIDTH_PATTERN = /\u200b|\u200c|\u200d|\ufeff/g;
+const ABBREVIATION_DOT_PATTERN = /\b(Dr|Dra|Sr|Sra|Mr|Mrs|Ms|St|vs|etc|[A-Z])\./g;
+
 export function sanitizeEncyclopedicText(text: string, fallback: string): string {
   const cleaned = text
+    .replace(ZERO_WIDTH_PATTERN, "")
     .replace(/\s+/g, " ")
     .replace(/\[[^\]]*\]/g, "")
     .trim();
@@ -290,12 +294,15 @@ async function fetchWithTimeout(
   }
 }
 
-function extractSentences(text: string, maxCount: number): string[] {
-  return text
+export function extractSentences(text: string, maxCount: number): string[] {
+  const cleaned = text
+    .replace(ZERO_WIDTH_PATTERN, "")
     .replace(/\s+/g, " ")
-    .replace(/\[[^\]]*\]/g, "")
+    .replace(/\[[^\]]*\]/g, "");
+  const protectedDots = cleaned.replace(ABBREVIATION_DOT_PATTERN, "$1__ABBR_DOT__");
+  return protectedDots
     .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
+    .map((s) => s.replace(/__ABBR_DOT__/g, ".").trim())
     .filter(
       (s) =>
         s.length >= 28 && s.length <= 260 && !isEncyclopedicLead(s) && !isDisambiguationText(s),

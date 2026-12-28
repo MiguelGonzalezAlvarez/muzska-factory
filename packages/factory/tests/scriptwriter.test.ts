@@ -198,5 +198,12 @@ describe("MuzskaScriptwriter", () => {
       styleDna: DEFAULT_MUZSKA_STYLE_DNA,
     });
     expect(movieEval.passedHardGates).toBe(true);
+
+    // FAC3-2: No flaw string from dossier.flaws repeats across scenes
+    const allMovieNarrations = movieScript.acts.flatMap((a) => a.scenes.map((s) => s.narration));
+    for (const flaw of movieDossier.flaws) {
+      const occurrences = allMovieNarrations.filter((n) => n.includes(flaw)).length;
+      expect(occurrences).toBeLessThanOrEqual(1);
+    }
   });
 });

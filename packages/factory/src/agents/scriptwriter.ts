@@ -1329,6 +1329,35 @@ function compileActsToScriptDocument(
     ),
   );
 
+  const usedFlaws = new Set<string>(
+    dossier.flaws.slice(0, 5).map((flawText) => normalizeClause(flawText)),
+  );
+  const pickUnusedFlaw = (index: number): string => {
+    for (const candidateFlaw of dossier.flaws) {
+      const key = normalizeClause(candidateFlaw);
+      if (key && !usedFlaws.has(key)) {
+        usedFlaws.add(key);
+        return candidateFlaw;
+      }
+    }
+    const fallbacksByType: Record<MediaType, string[]> = {
+      videogame: [
+        `Menús recargados y decisiones de interfaz en ${dossier.title} que frenan cada sesión.`,
+        `Desequilibrios constantes de economía y progresión en ${dossier.title} que rompen el ritmo.`,
+      ],
+      series: [
+        `Subramas secundarias en ${dossier.title} que ocupan minutos valiosos sin llevar a ninguna parte.`,
+        `Transiciones abruptas entre episodios de ${dossier.title} que rompen la continuidad emocional.`,
+      ],
+      movie: [
+        `Transiciones apresuradas en ${dossier.title} que sacrifican el desarrollo de personajes por puro ruido.`,
+        `Decisiones de montaje en ${dossier.title} que le quitan peso a cada supuesto giro dramático.`,
+      ],
+    };
+    const pool = fallbacksByType[dossier.mediaType];
+    return pickAt(pool, index, `Un problema de ejecución adicional en ${dossier.title}.`);
+  };
+
   let beatIdx = 0;
   while (beatIdx < EXPANSION_BEATS.length) {
     const totals = calcTotals();
@@ -1340,9 +1369,7 @@ function compileActsToScriptDocument(
     beatIdx += 1;
     if (!beat) break;
 
-    const flaw =
-      dossier.flaws[(beatIdx + 4) % Math.max(dossier.flaws.length, 1)] ??
-      `Un problema de ritmo persistente en ${dossier.title}.`;
+    const flaw = pickUnusedFlaw(beatIdx);
     const fact =
       dossier.facts[(beatIdx + 3) % Math.max(dossier.facts.length, 1)] ??
       `${dossier.title} levantó expectativas desproporcionadas desde su anuncio.`;

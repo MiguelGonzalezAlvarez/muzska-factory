@@ -4,6 +4,7 @@ import {
   type FetchLike,
   FirecrawlResearchAdapter,
   buildOfflineResearchDossier,
+  extractSentences,
   isDisambiguationText,
   isEncyclopedicLead,
   researchTopic,
@@ -195,5 +196,15 @@ describe("FirecrawlResearchAdapter", () => {
     const movieMemesJoined = movieDossier.memes.join(" ").toLowerCase();
     expect(movieMemesJoined).not.toContain("no es un bug");
     expect(movieMemesJoined).not.toContain("control de calidad");
+  });
+
+  test("strips zero-width spaces and preserves abbreviations/initials in extractSentences (FAC3-1)", () => {
+    const raw =
+      "El Dr. Michael Morbius\u200b intenta curar su enfermedad sanguínea con resultados catastróficos. La showrunner Lauren S. Hissrich defendió el cambio de rumbo ante las críticas.";
+    const sentences = extractSentences(raw, 5);
+    expect(sentences.length).toBe(2);
+    expect(sentences[0]).toContain("Dr. Michael Morbius intenta curar");
+    expect(sentences[0]).not.toContain("\u200b");
+    expect(sentences[1]).toContain("Lauren S. Hissrich defendió");
   });
 });
