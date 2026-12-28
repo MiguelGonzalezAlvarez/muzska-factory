@@ -149,7 +149,7 @@ def cmd_render(args: argparse.Namespace) -> int:
         output_path = manifest_path.parent / f"{manifest.job_id}.mp4"
     footage_pool = [Path(p) for p in (args.footage or [])]
 
-    cache_dir = output_path.parent / ".broll-cache"
+    cache_dir = Path(args.broll_cache_dir).resolve() if args.broll_cache_dir else None
     renderer = VideoRenderer(
         offline_tts=smoke or args.offline_tts,
         footage_pool=footage_pool,
@@ -207,6 +207,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--footage",
         nargs="*",
         help="Optional local B-roll video files for clip_editor matching",
+    )
+    p_render.add_argument(
+        "--broll-cache-dir",
+        default=None,
+        help="Optional override for persistent B-roll cache directory",
     )
     p_render.set_defaults(func=cmd_render)
 

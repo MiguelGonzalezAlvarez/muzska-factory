@@ -153,3 +153,53 @@ def test_med2_3_intro_card_rounded_corners_clean(tmp_path: Path) -> None:
         # Inside card panel should have softened alpha (~218, < 238).
         center_alpha = img.getpixel((960, 540))[3]
         assert 200 <= center_alpha <= 225
+
+
+def test_med3_1_cli_render_respects_global_broll_cache_default(tmp_path: Path) -> None:
+    """CLI `render` passes broll_cache_dir=None by default so VideoRenderer uses global cache."""
+    from media_engine.cli import main
+
+    manifest_path = tmp_path / "m.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "jobId": "cli-cache-check",
+                "title": "Morbius",
+                "mediaType": "movie",
+                "scenes": [{"sceneId": "s1", "narration": "Prueba corta."}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured: list[Path | None] = []
+
+    class _DummyRenderer:
+        def __init__(self, *, broll_cache_dir=None, **_kwargs) -> None:
+            captured.append(broll_cache_dir)
+
+        def render(self, manifest, output_path, *, smoke=False):
+            from media_engine.models import RenderReport
+
+            return RenderReport(
+                job_id=manifest.job_id,
+                output_path=str(output_path),
+                resolution=manifest.resolution,
+                width=1920,
+                height=1080,
+                duration_seconds=1.0,
+                scene_count=1,
+                tts_backend="offline-ffmpeg",
+                pause_remover_backend="disabled",
+                captions_backend="disabled",
+                smoke_mode=smoke,
+            )
+
+    with patch("media_engine.cli.VideoRenderer", _DummyRenderer):
+        assert main(["render", str(manifest_path), "--smoke"]) == 0
+        custom_cache = tmp_path / "custom_cache"
+        assert (
+            main(["render", str(manifest_path), "--smoke", "--broll-cache-dir", str(custom_cache)])
+            == 0
+        )
+
+    assert captured == [None, custom_cache.resolve()]
