@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  typescript-bun:
+    name: TypeScript (Bun) — Check, Typecheck & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile || bun install
+
+      - name: Biome lint & format check
+        run: bun run check
+
+      - name: TypeScript typecheck
+        run: bun run typecheck
+
+      - name: Run Bun tests
+        run: bun test
+
+  python-media-engine:
+    name: Python (uv) — Ruff & Pytest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/media-engine
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync dependencies
+        run: uv sync --dev
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Pytest suite
+        run: uv run pytest

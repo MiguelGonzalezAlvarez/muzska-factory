@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+.venv/
+services/media-engine/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Build & runtime outputs
+dist/
+build/
+output/
+.factory/
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.wav
+*.mp3
+*.m4a
+*.ass
+*.srt
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
