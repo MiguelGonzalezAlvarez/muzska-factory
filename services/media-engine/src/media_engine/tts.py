@@ -1,6 +1,7 @@
 """Pluggable TTS voiceover synthesizer for Castilian Spanish narration.
 
 Supported providers:
+- `local-clone` / `xtts`: Local zero-shot voice cloning via Coqui XTTS-v2 in an isolated venv.
 - `edge-tts`: Realistic Castilian Spanish neural voice (`es-ES-AlvaroNeural`).
 - `elevenlabs`: Optional API synthesis when `ELEVENLABS_API_KEY` is configured.
 - `gemini`: Optional Google Gemini TTS hook when `GEMINI_API_KEY` is configured.
@@ -14,12 +15,20 @@ import importlib.util
 import json
 import os
 import subprocess
+import tempfile
+import threading
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from media_engine.models import VoiceoverConfig, WordTimestamp
+
+DEFAULT_VOICE_CLONE_PYTHON = (
+    Path.home() / ".local" / "share" / "muzska-factory" / "voice-env" / "bin" / "python"
+)
+DEFAULT_VOICE_REF_DIR = Path.home() / ".local" / "share" / "muzska-factory" / "voices" / "user"
+_LOCAL_CLONE_LOCK = threading.Lock()
 
 # Act-aware Castilian Spanish prosody profiles (rate, pitch) for dynamic Muzska89 delivery.
 ACT_PROSODY_PROFILES: dict[int, tuple[str, str]] = {
@@ -301,14 +310,222 @@ class ElevenLabsTTSBackend:
         )
 
 
+_XTTS_BATCH_SCRIPT = r"""
+import json, os, sys, time
+from pathlib import Path
+
+os.environ.setdefault("COQUI_TOS_AGREED", "1")
+payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+speaker_wavs = payload["speaker_wavs"]
+language = payload.get("language", "es")
+items = payload["items"]
+
+import torch
+from TTS.api import TTS
+
+threads = max(1, min(os.cpu_count() or 4, 8))
+torch.set_num_threads(threads)
+t0 = time.time()
+tts = TTS("tts_models/multilingual/multi-dataset/xtts_v2", progress_bar=False).to("cpu")
+load_s = time.time() - t0
+results = []
+for item in items:
+    t1 = time.time()
+    out_path = item["output_path"]
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    tts.tts_to_file(
+        text=item["text"],
+        file_path=out_path,
+        speaker_wav=speaker_wavs,
+        language=language,
+        split_sentences=True,
+    )
+    results.append({"id": item["id"], "output_path": out_path, "synth_seconds": time.time() - t1})
+
+print(json.dumps({"load_seconds": load_s, "results": results}))
+"""
+
+
+class LocalVoiceCloneTTS:
+    """Local zero-shot Castilian Spanish voice cloning backend using Coqui XTTS-v2.
+
+    Runs inside an isolated Python venv (default:
+    `~/.local/share/muzska-factory/voice-env/bin/python`) so heavy PyTorch / Coqui
+    dependencies never pollute the core media-engine environment or CI.
+    """
+
+    name = "local-clone"
+
+    def __init__(
+        self,
+        *,
+        python_bin: Path | None = None,
+        ref_dir: Path | None = None,
+        ref_wav: str | None = None,
+    ) -> None:
+        env_py = os.environ.get("MUZSKA_VOICE_CLONE_PYTHON")
+        self.python_bin = (
+            Path(python_bin).expanduser()
+            if python_bin
+            else (Path(env_py).expanduser() if env_py else DEFAULT_VOICE_CLONE_PYTHON)
+        )
+        env_dir = os.environ.get("MUZSKA_VOICE_REF_DIR")
+        self.ref_dir = (
+            Path(ref_dir).expanduser()
+            if ref_dir
+            else (Path(env_dir).expanduser() if env_dir else DEFAULT_VOICE_REF_DIR)
+        )
+        self.ref_wav = ref_wav or os.environ.get("MUZSKA_VOICE_REF_WAV")
+
+    def resolve_reference_wavs(self, override_ref: str | None = None) -> list[Path]:
+        """Resolve one or more reference WAV files for speaker conditioning."""
+        explicit = override_ref or self.ref_wav
+        if explicit:
+            candidates = [Path(p.strip()).expanduser() for p in explicit.split(",") if p.strip()]
+            return [p for p in candidates if p.is_file()]
+
+        if not self.ref_dir.is_dir():
+            return []
+        clean_wavs = sorted(self.ref_dir.glob("*_clean.wav"))
+        if clean_wavs:
+            return clean_wavs
+        combined = self.ref_dir / "reference_combined.wav"
+        if combined.is_file():
+            return [combined]
+        return sorted(self.ref_dir.glob("*.wav"))
+
+    def is_available(self, override_ref: str | None = None) -> bool:
+        """Return True if the isolated XTTS Python runtime and >=1 reference WAV exist."""
+        return self.python_bin.is_file() and bool(self.resolve_reference_wavs(override_ref))
+
+    @staticmethod
+    def _normalize_to_wav(raw_wav: Path, output_path: Path) -> None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(raw_wav),
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            str(output_path),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
+        if res.returncode != 0:
+            raise RuntimeError(f"Failed converting XTTS output to WAV: {res.stderr.strip()}")
+
+    @staticmethod
+    def _xtts_language(lang: str) -> str:
+        code = (lang or "es").split("-")[0].lower()
+        return code if code in {"es", "en", "fr", "de", "it", "pt", "pl", "tr", "ru"} else "es"
+
+    def synthesize_batch(
+        self,
+        items: list[tuple[str, str, Path]],
+        config: VoiceoverConfig,
+        *,
+        timeout: int = 900,
+    ) -> dict[str, SynthesisResult]:
+        """Synthesize multiple `(item_id, text, output_path)` entries loading XTTS once."""
+        if not items:
+            return {}
+        refs = self.resolve_reference_wavs(config.voice_ref)
+        if not self.python_bin.is_file():
+            raise RuntimeError(f"Local voice-clone Python not found: {self.python_bin}")
+        if not refs:
+            raise RuntimeError(f"No reference WAV files found in {self.ref_dir}")
+
+        with tempfile.TemporaryDirectory(prefix="muzska_xtts_") as tmp:
+            tmp_dir = Path(tmp)
+            raw_items = [
+                {
+                    "id": item_id,
+                    "text": text,
+                    "output_path": str(tmp_dir / f"{idx:03d}_{item_id}.wav"),
+                }
+                for idx, (item_id, text, _out) in enumerate(items)
+            ]
+            job_json = tmp_dir / "job.json"
+            job_json.write_text(
+                json.dumps(
+                    {
+                        "speaker_wavs": [str(p) for p in refs],
+                        "language": self._xtts_language(config.language),
+                        "items": raw_items,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env.setdefault("COQUI_TOS_AGREED", "1")
+            with _LOCAL_CLONE_LOCK:
+                res = subprocess.run(
+                    [str(self.python_bin), "-c", _XTTS_BATCH_SCRIPT, str(job_json)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=timeout,
+                    env=env,
+                )
+            if res.returncode != 0:
+                raise RuntimeError(
+                    f"LocalVoiceCloneTTS failed (exit {res.returncode}): {res.stderr[-1200:]}"
+                )
+
+            results: dict[str, SynthesisResult] = {}
+            for (item_id, text, out_path), raw_item in zip(items, raw_items, strict=True):
+                raw_wav = Path(raw_item["output_path"])
+                if not raw_wav.is_file():
+                    raise RuntimeError(f"XTTS did not produce expected audio: {raw_wav}")
+                self._normalize_to_wav(raw_wav, out_path)
+                actual_dur = probe_audio_duration(out_path)
+                results[item_id] = SynthesisResult(
+                    audio_path=out_path,
+                    duration_seconds=actual_dur,
+                    backend=self.name,
+                    word_timings=estimate_word_timings(text, actual_dur),
+                )
+            return results
+
+    def synthesize(
+        self,
+        text: str,
+        output_path: Path,
+        config: VoiceoverConfig,
+        *,
+        target_duration: float | None = None,
+    ) -> SynthesisResult:
+        batch = self.synthesize_batch([("single", text, output_path)], config)
+        return batch["single"]
+
+
 class VoiceoverSynthesizer:
     """High-level pluggable TTS facade with automatic fallback chain."""
 
     def __init__(self, *, offline_only: bool = False) -> None:
         self.offline_only = offline_only
         self.offline_backend = OfflineFFmpegTTS()
+        self.local_clone_backend = LocalVoiceCloneTTS()
         self.edge_backend = EdgeTTSBackend()
         self.elevenlabs_backend = ElevenLabsTTSBackend()
+
+    def _effective_provider(self, config: VoiceoverConfig) -> str:
+        env_provider = os.environ.get("MUZSKA_VOICE_PROVIDER", "").strip().lower()
+        if config.provider == "auto" and env_provider in {
+            "local-clone",
+            "xtts",
+            "edge-tts",
+            "elevenlabs",
+            "offline",
+            "fallback",
+        }:
+            return env_provider
+        return config.provider
 
     def synthesize(
         self,
@@ -319,17 +536,22 @@ class VoiceoverSynthesizer:
         target_duration: float | None = None,
     ) -> SynthesisResult:
         """Synthesize narration text using the configured provider with safe fallback."""
-        if self.offline_only or config.provider in {"offline", "fallback"}:
+        provider = self._effective_provider(config)
+        if self.offline_only or provider in {"offline", "fallback"}:
             return self.offline_backend.synthesize(
                 text, output_path, config, target_duration=target_duration
             )
 
         candidates: list[TTSBackend] = []
-        if config.provider == "elevenlabs" and self.elevenlabs_backend.is_available():
+        if provider in {"local-clone", "xtts"} and self.local_clone_backend.is_available(
+            config.voice_ref
+        ):
+            candidates.append(self.local_clone_backend)
+        elif provider == "elevenlabs" and self.elevenlabs_backend.is_available():
             candidates.append(self.elevenlabs_backend)
-        elif config.provider == "edge-tts" and self.edge_backend.is_available():
+        elif provider == "edge-tts" and self.edge_backend.is_available():
             candidates.append(self.edge_backend)
-        elif config.provider == "auto":
+        elif provider == "auto":
             if self.elevenlabs_backend.is_available():
                 candidates.append(self.elevenlabs_backend)
             if self.edge_backend.is_available():

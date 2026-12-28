@@ -130,8 +130,23 @@ class HyperFrameOverlaySpec(CamelModel):
 class VoiceoverConfig(CamelModel):
     """Pluggable TTS voiceover configuration."""
 
-    provider: Literal["auto", "edge-tts", "elevenlabs", "gemini", "offline", "fallback"] = "auto"
+    provider: Literal[
+        "auto",
+        "local-clone",
+        "xtts",
+        "edge-tts",
+        "elevenlabs",
+        "gemini",
+        "offline",
+        "fallback",
+    ] = "auto"
     voice: str = "es-ES-AlvaroNeural"
+    voice_ref: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "voice_ref", "voiceRef", "reference_audio_path", "referenceAudioPath"
+        ),
+    )
     language: str = "es-ES"
     rate: str = "+6%"
     pitch: str = "+0Hz"

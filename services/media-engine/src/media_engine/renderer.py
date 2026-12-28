@@ -34,7 +34,12 @@ from media_engine.models import (
 )
 from media_engine.pause_remover import PauseRemover
 from media_engine.sfx import generate_background_music, synthesize_sfx_cue
-from media_engine.tts import VoiceoverSynthesizer, apply_act_prosody, probe_audio_duration
+from media_engine.tts import (
+    SynthesisResult,
+    VoiceoverSynthesizer,
+    apply_act_prosody,
+    probe_audio_duration,
+)
 
 MEAN_VOL_RE = re.compile(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
 MAX_VOL_RE = re.compile(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
@@ -188,6 +193,7 @@ class VideoRenderer:
         hyperframes: HyperFramesGenerator,
         *,
         smoke: bool,
+        presynthesized: SynthesisResult | None = None,
     ) -> _RenderedScene:
         raw_wav = work_dir / f"vo_raw_{idx:03d}_{scene.scene_id}.wav"
         target_dur = min(scene.estimated_seconds, 2.0) if smoke else None
@@ -195,12 +201,15 @@ class VideoRenderer:
         if smoke:
             vo_cfg = vo_cfg.model_copy(update={"provider": "offline"})
 
-        synth = self.tts.synthesize(
-            scene.narration,
-            raw_wav,
-            vo_cfg,
-            target_duration=target_dur,
-        )
+        if presynthesized is not None:
+            synth = presynthesized
+        else:
+            synth = self.tts.synthesize(
+                scene.narration,
+                raw_wav,
+                vo_cfg,
+                target_duration=target_dur,
+            )
         tts_backend = synth.backend
 
         final_wav = raw_wav
@@ -297,6 +306,31 @@ class VideoRenderer:
         )
         hyperframes = HyperFramesGenerator(work_dir / "overlays")
 
+        # For local-clone / xtts, load the XTTS-v2 model once in a batch to keep RAM low & fast.
+        presynth_map: dict[int, SynthesisResult] = {}
+        eff_provider = self.tts._effective_provider(manifest.voiceover)
+        if (
+            not smoke
+            and not self.tts.offline_only
+            and eff_provider in {"local-clone", "xtts"}
+            and self.tts.local_clone_backend.is_available(manifest.voiceover.voice_ref)
+        ):
+            batch_items = [
+                (
+                    f"s{idx:03d}",
+                    scene.narration,
+                    work_dir / f"vo_raw_{idx:03d}_{scene.scene_id}.wav",
+                )
+                for idx, scene in enumerate(scenes)
+            ]
+            batch_res = self.tts.local_clone_backend.synthesize_batch(
+                batch_items, manifest.voiceover
+            )
+            for idx in range(len(scenes)):
+                key = f"s{idx:03d}"
+                if key in batch_res:
+                    presynth_map[idx] = batch_res[key]
+
         worker_count = min(self.max_workers, len(scenes))
         if worker_count > 1:
             with ThreadPoolExecutor(max_workers=worker_count) as pool:
@@ -310,6 +344,7 @@ class VideoRenderer:
                         clip_editor,
                         hyperframes,
                         smoke=smoke,
+                        presynthesized=presynth_map.get(idx),
                     )
                     for idx, scene in enumerate(scenes)
                 ]
@@ -324,6 +359,7 @@ class VideoRenderer:
                     clip_editor,
                     hyperframes,
                     smoke=smoke,
+                    presynthesized=presynth_map.get(idx),
                 )
                 for idx, scene in enumerate(scenes)
             ]
