@@ -1,0 +1,216 @@
+"""CLI entrypoint for `media-engine`.
+
+Subcommands:
+- `study <youtube_url>`: Ingest and transcribe a Muzska89 reference video.
+- `render <manifest.json> [--output out.mp4] [--smoke]`: Render a video manifest.
+- `check-tools`: Inspect availability of all 8 stack tools + TTS backends.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+from media_engine.captions import CaptionGenerator
+from media_engine.ingestor import MediaIngestor
+from media_engine.models import MediaPipelineManifest
+from media_engine.renderer import VideoRenderer
+from media_engine.transcriber import ReferenceTranscriber
+
+
+def collect_tool_status() -> dict[str, dict[str, Any]]:
+    """Inspect availability of all media-engine stack tools."""
+    return {
+        "ffmpeg": {
+            "available": shutil.which("ffmpeg") is not None,
+            "path": shutil.which("ffmpeg"),
+            "role": "Final 1080p/4K H.264/AAC compositor & audio mastering",
+        },
+        "ffprobe": {
+            "available": shutil.which("ffprobe") is not None,
+            "path": shutil.which("ffprobe"),
+            "role": "Media duration & stream verification",
+        },
+        "yt-dlp": {
+            "available": shutil.which("yt-dlp") is not None
+            or importlib.util.find_spec("yt_dlp") is not None,
+            "path": shutil.which("yt-dlp"),
+            "role": "Reference video study & B-roll search/download",
+        },
+        "auto-editor": {
+            "available": shutil.which("auto-editor") is not None,
+            "path": shutil.which("auto-editor"),
+            "fallback": "ffmpeg silenceremove",
+            "role": "Dead-pause removal & comedic pacing tightening",
+        },
+        "edge-tts": {
+            "available": importlib.util.find_spec("edge_tts") is not None,
+            "fallback": "offline-ffmpeg",
+            "role": "Castilian Spanish neural TTS (es-ES-AlvaroNeural)",
+        },
+        "elevenlabs": {
+            "available": bool(os.environ.get("ELEVENLABS_API_KEY")),
+            "role": "Optional premium TTS via ELEVENLABS_API_KEY",
+        },
+        "faster-whisper": {
+            "available": ReferenceTranscriber.is_faster_whisper_available(),
+            "optional_extra": "whisper",
+            "role": "Reference video transcription to JSON/SRT",
+        },
+        "whisperx": {
+            "available": CaptionGenerator.is_whisperx_available(),
+            "optional_extra": "whisperx",
+            "fallback": "tts-timings-fallback",
+            "role": "Word-level synced ASS/SRT karaoke captions",
+        },
+        "hyperframes": {
+            "available": importlib.util.find_spec("PIL") is not None,
+            "role": "Motion graphics, title cards & sarcastic popups (Pillow + SVG)",
+        },
+        "video-use": {
+            "available": True,
+            "role": "Prompt-driven footage selector & FFmpeg scene cutter (built-in)",
+        },
+    }
+
+
+def cmd_check_tools(args: argparse.Namespace) -> int:
+    status = collect_tool_status()
+    if args.json:
+        print(json.dumps(status, indent=2, ensure_ascii=False))
+        return 0
+    print("Muzska89 Media Engine — Tool Readiness:")
+    for name, info in status.items():
+        mark = "OK" if info["available"] else "FALLBACK"
+        extra = (
+            f" (fallback: {info['fallback']})"
+            if (not info["available"] and info.get("fallback"))
+            else ""
+        )
+        print(f"  [{mark:8}] {name:15} — {info['role']}{extra}")
+    return 0
+
+
+def cmd_study(args: argparse.Namespace) -> int:
+    out_dir = Path(args.output_dir).resolve()
+    ingestor = MediaIngestor(out_dir / "downloads")
+    if args.metadata_only:
+        meta = ingestor.fetch_metadata(args.youtube_url)
+        summary = {
+            "id": meta.get("id"),
+            "title": meta.get("title"),
+            "uploader": meta.get("uploader"),
+            "duration": meta.get("duration"),
+            "view_count": meta.get("view_count"),
+        }
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+
+    asset = ingestor.download_reference_video(args.youtube_url, audio_only=True)
+    transcriber = ReferenceTranscriber(language=args.language)
+    transcript = transcriber.transcribe(asset.local_path, output_dir=out_dir / "transcripts")
+    print(
+        json.dumps(
+            {
+                "title": asset.title,
+                "audioPath": str(asset.local_path),
+                "durationSeconds": transcript.duration_seconds,
+                "backend": transcript.backend,
+                "segmentCount": len(transcript.segments),
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
+def cmd_render(args: argparse.Namespace) -> int:
+    manifest_path = Path(args.manifest).resolve()
+    if not manifest_path.exists():
+        print(f"Error: manifest not found: {manifest_path}", file=sys.stderr)
+        return 1
+
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = MediaPipelineManifest.model_validate(raw)
+    smoke = bool(args.smoke or manifest.smoke_mode)
+    if args.output:
+        output_path = Path(args.output).resolve()
+    elif manifest.output_path:
+        output_path = Path(manifest.output_path).resolve()
+    else:
+        output_path = manifest_path.parent / f"{manifest.job_id}.mp4"
+    footage_pool = [Path(p) for p in (args.footage or [])]
+
+    renderer = VideoRenderer(
+        offline_tts=smoke or args.offline_tts,
+        footage_pool=footage_pool,
+    )
+    report = renderer.render(manifest, output_path, smoke=smoke)
+    print(json.dumps(report.model_dump(by_alias=True), indent=2, ensure_ascii=False))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="media-engine",
+        description="Muzska89 'Poniendo a Parir' Media Production Engine CLI",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_check = sub.add_parser("check-tools", help="Check availability of all media tools")
+    p_check.add_argument("--json", action="store_true", help="Output JSON report")
+    p_check.set_defaults(func=cmd_check_tools)
+
+    p_study = sub.add_parser("study", help="Download and transcribe a reference YouTube video")
+    p_study.add_argument("youtube_url", help="YouTube URL to study")
+    p_study.add_argument(
+        "--output-dir",
+        default="./study_output",
+        help="Directory for downloaded audio and transcripts",
+    )
+    p_study.add_argument("--language", default="es", help="Transcription language code")
+    p_study.add_argument(
+        "--metadata-only",
+        action="store_true",
+        help="Only fetch video metadata via yt-dlp without downloading audio",
+    )
+    p_study.set_defaults(func=cmd_study)
+
+    p_render = sub.add_parser("render", help="Render a MediaPipelineManifest JSON to MP4")
+    p_render.add_argument("manifest", help="Path to MediaPipelineManifest JSON")
+    p_render.add_argument("--output", "-o", help="Output MP4 path")
+    p_render.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Fast deterministic smoke render (short offline clips, no network)",
+    )
+    p_render.add_argument(
+        "--offline-tts",
+        action="store_true",
+        help="Force deterministic offline FFmpeg TTS instead of edge-tts",
+    )
+    p_render.add_argument(
+        "--footage",
+        nargs="*",
+        help="Optional local B-roll video files for clip_editor matching",
+    )
+    p_render.set_defaults(func=cmd_render)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "media-engine"
+version = "0.1.0"
+description = "Muzska89 Poniendo a Parir AI Video Production Engine integrating yt-dlp, faster-whisper, video-use, auto-editor, HyperFrames, WhisperX, and FFmpeg."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7.0",
+    "pillow>=10.3.0",
+    "yt-dlp>=2024.10.0",
+    "edge-tts>=6.1.12",
+    "auto-editor>=24.0.0",
+]
+
+[project.optional-dependencies]
+whisper = [
+    "faster-whisper>=1.0.3",
+]
+whisperx = [
+    "whisperx>=3.1.5",
+]
+gpu = [
+    "faster-whisper>=1.0.3",
+    "whisperx>=3.1.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.2.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+media-engine = "media_engine.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/media_engine"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
