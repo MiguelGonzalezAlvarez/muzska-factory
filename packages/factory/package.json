@@ -1,0 +1,20 @@
+{
+  "name": "@muzska/factory",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./cli": "./src/cli.ts"
+  },
+  "bin": {
+    "muzska-factory": "./src/cli.ts"
+  },
+  "dependencies": {
+    "@muzska/contracts": "workspace:*",
+    "@muzska/registry": "workspace:*",
+    "zod": "^3.24.2"
+  }
+}
