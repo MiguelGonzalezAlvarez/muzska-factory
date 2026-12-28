@@ -12,6 +12,9 @@ dist/
 build/
 output/
 .factory/
+registry/experiments/
+registry/feedback/
+registry/models/
 *.mp4
 *.mkv
 *.webm
