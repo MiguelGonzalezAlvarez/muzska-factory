@@ -8,6 +8,8 @@ import {
   type Resolution,
   ResolutionSchema,
   ScriptDocumentSchema,
+  type VoiceProvider,
+  VoiceProviderSchema,
 } from "@muzska/contracts";
 import {
   ChampionChallengerGate,
@@ -24,6 +26,8 @@ export interface ProduceCliCommand {
   minDurationMinutes: number;
   resolution: Resolution;
   styleTag: string;
+  voiceProvider?: VoiceProvider;
+  voiceRef?: string;
   autoApprove: boolean;
   dryRun: boolean;
   json: boolean;
@@ -75,6 +79,8 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
     let minDurationMinutes = 12;
     let resolution: Resolution = "1080p";
     let styleTag = "@champion";
+    let voiceProvider: VoiceProvider | undefined;
+    let voiceRef: string | undefined;
     let autoApprove = false;
     let dryRun = false;
     let json = false;
@@ -98,6 +104,13 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
         const val = args[++i];
         if (!val) throw new Error("--style requires a value");
         styleTag = val;
+      } else if (arg === "--voice-provider") {
+        const val = args[++i];
+        voiceProvider = VoiceProviderSchema.parse(val);
+      } else if (arg === "--voice-ref") {
+        const val = args[++i];
+        if (!val) throw new Error("--voice-ref requires a path");
+        voiceRef = val;
       } else if (arg === "--auto") {
         autoApprove = true;
       } else if (arg === "--dry-run") {
@@ -126,6 +139,8 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
       minDurationMinutes,
       resolution,
       styleTag,
+      ...(voiceProvider ? { voiceProvider } : {}),
+      ...(voiceRef ? { voiceRef } : {}),
       autoApprove,
       dryRun,
       json,
@@ -217,7 +232,7 @@ export function formatHelpText(): string {
     "Muzska89 'Poniendo a Parir' AI Video Software Factory CLI",
     "",
     "Usage:",
-    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 12] [--resolution 1080p|4k] [--style @champion] [--auto] [--dry-run] [--json]',
+    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 12] [--resolution 1080p|4k] [--style @champion] [--voice-provider edge-tts|elevenlabs|gemini|local-clone|offline] [--voice-ref <path>] [--auto] [--dry-run] [--json]',
     "  resume <runId> [--json]",
     "  status <runId> [--json]",
     "  registry list [--json]",
@@ -274,6 +289,8 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
       minDurationMinutes: parsed.minDurationMinutes,
       resolution: parsed.resolution,
       styleTag: parsed.styleTag,
+      voiceProvider: parsed.voiceProvider,
+      voiceRef: parsed.voiceRef,
       autoApprove: parsed.autoApprove,
       dryRun: parsed.dryRun,
     });

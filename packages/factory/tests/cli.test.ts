@@ -50,6 +50,29 @@ describe("Factory CLI", () => {
       dryRun: true,
       json: true,
     });
+
+    const cloned = parseCliArgs([
+      "produce",
+      "Monster Hunter World",
+      "--voice-provider",
+      "local-clone",
+      "--voice-ref",
+      "/tmp/ref.wav",
+      "--auto",
+    ]);
+    expect(cloned).toEqual({
+      command: "produce",
+      title: "Monster Hunter World",
+      mediaType: "videogame",
+      minDurationMinutes: 12,
+      resolution: "1080p",
+      styleTag: "@champion",
+      voiceProvider: "local-clone",
+      voiceRef: "/tmp/ref.wav",
+      autoApprove: true,
+      dryRun: false,
+      json: false,
+    });
   });
 
   test("parses resume, status, and registry subcommands (FAC-6)", () => {

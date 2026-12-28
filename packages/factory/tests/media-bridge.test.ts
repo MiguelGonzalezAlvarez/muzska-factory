@@ -207,4 +207,57 @@ describe("MediaEngineBridge", () => {
       "below minimum required",
     );
   });
+
+  test("propagates voiceProvider and voiceRef (and env vars) into media-manifest.json", async () => {
+    const dossier = buildOfflineResearchDossier("Monster Hunter World", "videogame");
+    const script = await generateScript(dossier, DEFAULT_MUZSKA_STYLE_DNA, {
+      jobId: "voice-clone-job",
+      forceDeterministic: true,
+    });
+
+    const req = VideoJobRequestSchema.parse({
+      title: "Monster Hunter World",
+      mediaType: "videogame",
+      voiceProvider: "local-clone",
+      voiceRef: "/tmp/user-voice-ref.wav",
+      dryRun: false,
+    });
+
+    const manifest = buildMediaManifest(script, req, DEFAULT_MUZSKA_STYLE_DNA, "/tmp/out.mp4");
+    expect(manifest.voiceover.provider).toBe("local-clone");
+    expect(manifest.voiceover.voice).toBe("/tmp/user-voice-ref.wav");
+    expect(manifest.voiceover.referenceAudioPath).toBe("/tmp/user-voice-ref.wav");
+
+    const prevProvider = process.env.MUZSKA_VOICE_PROVIDER;
+    const prevRef = process.env.MUZSKA_VOICE_REF_WAV;
+    try {
+      process.env.MUZSKA_VOICE_PROVIDER = "offline";
+      process.env.MUZSKA_VOICE_REF_WAV = "/tmp/env-ref.wav";
+      const envReq = VideoJobRequestSchema.parse({
+        title: "Monster Hunter World",
+        mediaType: "videogame",
+        dryRun: false,
+      });
+      const envManifest = buildMediaManifest(
+        script,
+        envReq,
+        DEFAULT_MUZSKA_STYLE_DNA,
+        "/tmp/out2.mp4",
+      );
+      expect(envManifest.voiceover.provider).toBe("offline");
+      expect(envManifest.voiceover.voice).toBe("/tmp/env-ref.wav");
+      expect(envManifest.voiceover.referenceAudioPath).toBe("/tmp/env-ref.wav");
+    } finally {
+      if (prevProvider === undefined) {
+        Reflect.deleteProperty(process.env, "MUZSKA_VOICE_PROVIDER");
+      } else {
+        process.env.MUZSKA_VOICE_PROVIDER = prevProvider;
+      }
+      if (prevRef === undefined) {
+        Reflect.deleteProperty(process.env, "MUZSKA_VOICE_REF_WAV");
+      } else {
+        process.env.MUZSKA_VOICE_REF_WAV = prevRef;
+      }
+    }
+  });
 });

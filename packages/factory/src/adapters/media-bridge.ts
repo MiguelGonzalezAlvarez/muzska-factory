@@ -8,6 +8,8 @@ import {
   type MuzskaStyleDNA,
   type ScriptDocument,
   type VideoJobRequest,
+  type VoiceProvider,
+  VoiceProviderSchema,
 } from "@muzska/contracts";
 
 export const DEFAULT_RENDER_TIMEOUT_MS = 900_000;
@@ -60,6 +62,13 @@ function parseEnvTimeoutMs(): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+function parseEnvVoiceProvider(): VoiceProvider | undefined {
+  const raw = process.env.MUZSKA_VOICE_PROVIDER?.trim();
+  if (!raw) return undefined;
+  const parsed = VoiceProviderSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export function buildMediaManifest(
   script: ScriptDocument,
   request: VideoJobRequest,
@@ -84,6 +93,12 @@ export function buildMediaManifest(
     })),
   );
 
+  const voiceProvider: VoiceProvider =
+    request.voiceProvider ?? parseEnvVoiceProvider() ?? (request.dryRun ? "fallback" : "edge-tts");
+  const envVoiceRef = process.env.MUZSKA_VOICE_REF_WAV?.trim();
+  const voiceRef =
+    request.voiceRef ?? (envVoiceRef && envVoiceRef.length > 0 ? envVoiceRef : undefined);
+
   return MediaPipelineManifestSchema.parse({
     jobId: script.jobId,
     title: script.title,
@@ -93,8 +108,9 @@ export function buildMediaManifest(
     smokeMode: Boolean(request.dryRun),
     outputPath,
     voiceover: {
-      provider: request.dryRun ? "fallback" : "edge-tts",
-      voice: style.voice.ttsVoice,
+      provider: voiceProvider,
+      voice: voiceRef ?? style.voice.ttsVoice,
+      ...(voiceRef ? { referenceAudioPath: voiceRef } : {}),
       language: style.language,
       targetWpm: style.pacing.targetWpm,
       removePauses: true,
