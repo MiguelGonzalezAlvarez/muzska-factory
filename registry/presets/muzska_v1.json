@@ -21,6 +21,8 @@
       "En resumen",
       "Es importante mencionar",
       "Una montaña rusa de emociones",
+      "una montaña rusa",
+      "es un videojuego de",
       "En definitiva, podemos decir que"
     ],
     "ttsVoice": "es-ES-AlvaroNeural",
@@ -65,7 +67,7 @@
   "pacing": {
     "targetWpm": 165,
     "minDurationSeconds": 720,
-    "minWordCount": 1950,
+    "minWordCount": 2350,
     "maxPauseMs": 220,
     "visualCueIntervalSeconds": 16
   },

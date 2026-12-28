@@ -5,6 +5,7 @@ import {
   MIN_PRODUCTION_DURATION_SECONDS,
   MediaPipelineManifestSchema,
   MuzskaStyleDNASchema,
+  ResearchDossierSchema,
   ScriptDocumentSchema,
   VideoJobRequestSchema,
   isProductionDurationCompliant,
@@ -105,11 +106,89 @@ describe("@muzska/contracts schemas", () => {
     const dna = MuzskaStyleDNASchema.parse(raw);
     expect(dna.version).toBe("v1");
     expect(dna.pacing.minDurationSeconds).toBeGreaterThanOrEqual(MIN_PRODUCTION_DURATION_SECONDS);
+    expect(dna.pacing.minWordCount).toBe(2350);
+    expect(dna.voice.forbiddenCliches).toContain("una montaña rusa");
+    expect(dna.voice.forbiddenCliches).toContain("es un videojuego de");
     expect(dna.actStructure.length).toBe(6);
     const totalPercent = dna.actStructure.reduce(
       (sum, act) => sum + act.targetPercentOfDuration,
       0,
     );
     expect(totalPercent).toBe(100);
+  });
+
+  test("iter-1 additive fields are backward-compatible and validate explicitly", () => {
+    const legacyDossier = ResearchDossierSchema.parse({
+      title: "Dark Souls II",
+      mediaType: "videogame",
+      collectedAt: new Date().toISOString(),
+      sourceEngine: "offline-mock",
+      summary: "Secuela polémica con momentos brillantes.",
+      facts: ["Dirigido por Tomohiro Shibuya y Yui Tanimura."],
+      flaws: ["Hitboxes inconsistentes ligadas a Adaptabilidad."],
+      controversies: ["Downgrade de iluminación respecto al E3."],
+      memes: ["Ascensor del molino al volcán."],
+      footageQueries: ["Dark Souls 2 gameplay"],
+      sources: [],
+    });
+    expect(legacyDossier.redeemingQualities).toEqual([]);
+
+    const enrichedDossier = ResearchDossierSchema.parse({
+      ...legacyDossier,
+      redeemingQualities: ["Majula tiene una de las mejores atmósferas de la saga."],
+    });
+    expect(enrichedDossier.redeemingQualities).toHaveLength(1);
+
+    const scriptWithNewFields = ScriptDocumentSchema.parse({
+      jobId: "job-002",
+      title: "Dark Souls II",
+      mediaType: "videogame",
+      styleVersion: "v1",
+      generatedAt: new Date().toISOString(),
+      generationMode: "deterministic-fallback",
+      totalWordCount: 2400,
+      totalEstimatedSeconds: 740,
+      acts: [
+        {
+          actNumber: 6,
+          id: "verdict-troll-score",
+          title: "Veredicto",
+          estimatedSeconds: 740,
+          scenes: [
+            {
+              sceneId: "act6_scene01",
+              actNumber: 6,
+              narration: "Te quiero, pero me haces daño.",
+              estimatedSeconds: 740,
+              wordCount: 2400,
+              visualCue: "Final troll scorecard",
+              hyperFrameOverlay: {
+                type: "scorecard",
+                text: "VEREDICTO FINAL",
+                score: "6,5 hitboxes fantasmas de 10",
+                badge: "VEREDICTO MUZSKA",
+                durationSeconds: 4.5,
+                animation: "pop",
+              },
+              sfxCue: "dramatic-choir-hit",
+              bRollQuery: "Dark Souls 2 Majula sunset",
+              pacingNote: "deadpan-verdict",
+            },
+          ],
+        },
+      ],
+      trollScore: {
+        score: "6,5 hitboxes fantasmas de 10",
+        verdictLine: "Te quiero, pero me haces daño.",
+      },
+    });
+    expect(scriptWithNewFields.generationMode).toBe("deterministic-fallback");
+    expect(scriptWithNewFields.acts[0]?.scenes[0]?.hyperFrameOverlay.score).toBe(
+      "6,5 hitboxes fantasmas de 10",
+    );
+    expect(scriptWithNewFields.acts[0]?.scenes[0]?.hyperFrameOverlay.badge).toBe(
+      "VEREDICTO MUZSKA",
+    );
+    expect(scriptWithNewFields.acts[0]?.scenes[0]?.hyperFrameOverlay.durationSeconds).toBe(4.5);
   });
 });

@@ -88,6 +88,7 @@ export const ResearchDossierSchema = z.object({
   flaws: z.array(z.string().min(1)).min(1),
   controversies: z.array(z.string().min(1)),
   memes: z.array(z.string().min(1)),
+  redeemingQualities: z.array(z.string().min(1)).optional().default([]),
   footageQueries: z.array(z.string().min(1)).min(1),
   sources: z.array(ResearchSourceSchema),
 });
@@ -111,6 +112,9 @@ export const HyperFrameOverlaySchema = z.object({
   text: z.string(),
   subtext: z.string().optional(),
   animation: HyperFrameAnimationSchema.optional().default("pop"),
+  score: z.string().optional(),
+  badge: z.string().optional(),
+  durationSeconds: z.number().positive().optional(),
 });
 export type HyperFrameOverlay = z.infer<typeof HyperFrameOverlaySchema>;
 
@@ -143,6 +147,7 @@ export const ScriptDocumentSchema = z.object({
   mediaType: MediaTypeSchema,
   styleVersion: z.string().min(1),
   generatedAt: z.string().min(1),
+  generationMode: z.enum(["llm", "deterministic-fallback"]).optional(),
   totalWordCount: z.number().int().nonnegative(),
   totalEstimatedSeconds: z.number().nonnegative(),
   acts: z.array(ScriptActSchema).min(1),
