@@ -44,6 +44,7 @@ const DEFAULT_FORBIDDEN_CLICHES = [
   "en resumen",
   "es importante mencionar",
   "una montaña rusa de emociones",
+  "una montaña rusa",
   "en definitiva, podemos decir que",
   "en este sentido",
   "hoy en día",
@@ -51,88 +52,94 @@ const DEFAULT_FORBIDDEN_CLICHES = [
   "delve into",
 ];
 
+const ENCYCLOPEDIC_SLOP_PATTERNS = [
+  "es un videojuego de",
+  "desarrollado por",
+  "distribuido por",
+  "fue lanzado en",
+  "tiene lugar en un mundo",
+  "es una película de",
+  "es una serie de",
+];
+
 const SARCASM_AND_IRONY_MARKERS = [
   "claro que sí",
   "por supuesto",
   "obra maestra",
-  "revolución",
-  "genialidad",
+  "revolución generacional",
+  "qué genialidad",
   "qué sorpresa",
-  "bravo",
-  "aplausos",
+  "qué inocencia",
+  "bravo, aplausos",
   "en fin",
   "sí, hombre",
   "ni de coña",
-  "tremendo",
-  "maravilloso",
-  "espectacular",
-  "humo",
-  "hype",
-  "marketing",
-  "prometieron",
+  "brillante idea",
+  "vaya joya",
+  "por si fuera poco",
+  "hablando en serio",
+  "marketing de diez",
+  "nos prometieron",
   "aparentemente",
   "supuestamente",
-  "brillante idea",
+  "vender humo",
 ];
 
 const HYPERBOLE_AND_CASTILIAN_PUNCH = [
   "arrancarse los ojos",
   "cuchara oxidada",
-  "llorería",
-  "desastre",
+  "a llorar a la llorería",
+  "me cago en",
   "calamidad",
   "catástrofe",
   "absurdo",
   "ridículo",
   "esperpento",
-  "vergüenza",
+  "vergüenza ajena",
   "estafa",
   "infumable",
   "bodrio",
   "coñazo",
-  "rusos",
+  "muy buenas, rusos",
   "poniendo a parir",
   "dark souls",
   "fromsoftware",
-  "souls",
   "pasillo gris",
-  "pulgares",
+  "pulgares anestesiados",
   "lunes a las ocho",
-  "peor",
-  "empeorar",
+  "desastre absoluto",
 ];
 
 const COMEDIC_CONTRAST_MARKERS = [
-  "pero",
   "sin embargo",
   "en realidad",
   "lo que nos dieron",
-  "nos prometieron",
   "mientras tanto",
   "en cambio",
   "a cambio",
-  "contra",
   "en vez de",
   "en lugar de",
-  "spoiler",
+  "spoilers:",
+  "spoiler:",
+  "la cruda realidad",
+  "el problema es que",
 ];
 
 const SELF_DEPRECATION_AND_CALLBACKS = [
   "os acordáis",
   "minuto uno",
-  "llevo",
-  "gritándole",
-  "presupuesto",
-  "editor",
-  "guion",
-  "vídeo",
-  "video",
-  "canal",
-  "suscriptores",
+  "llevo doce minutos",
+  "gritándole a píxeles",
+  "nota del editor",
+  "editor, pon",
+  "editor, corta",
+  "presupuesto de este canal",
   "sí, ya sé",
   "¿y qué?",
-  "tranquilos",
-  "píxeles",
+  "tranquilos, que la cosa",
+  "romper la cuarta pared",
+  "volvamos al tema",
+  "dicho esto",
 ];
 
 const STRUCTURAL_ARCHETYPES: Array<{ name: string; keywords: string[] }> = [
@@ -155,6 +162,8 @@ const STRUCTURAL_ARCHETYPES: Array<{ name: string; keywords: string[] }> = [
   },
 ];
 
+const PLAIN_NUMERIC_SCORE_REGEX = /^\s*\d+(?:[.,]\d+)?\s*(?:\/|de|sobre)\s*10\s*$/i;
+
 const WEIGHTS = {
   durationCompliance: 0.25,
   sarcasmAndContrast: 0.25,
@@ -175,6 +184,14 @@ function normalizeForSearch(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+function tokenizeWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
 function countPatternMatches(normalizedText: string, patterns: string[]): number {
   let count = 0;
   for (const rawPattern of patterns) {
@@ -191,6 +208,53 @@ function countPatternMatches(normalizedText: string, patterns: string[]): number
 
 function flattenScenes(script: ScriptDocument): ScriptScene[] {
   return script.acts.flatMap((act) => act.scenes);
+}
+
+interface RepetitionStats {
+  totalSentences: number;
+  duplicateSentences: number;
+  totalFourGrams: number;
+  fourGramUniqueness: number;
+}
+
+function analyzeRepetition(scenes: ScriptScene[]): RepetitionStats {
+  const seenSentences = new Set<string>();
+  let totalSentences = 0;
+  let duplicateSentences = 0;
+
+  for (const scene of scenes) {
+    const sentences = scene.narration
+      .split(/[.!?¡¿\n]+/)
+      .map((s) => normalizeForSearch(s))
+      .filter((s) => tokenizeWords(s).length >= 5);
+
+    for (const sentence of sentences) {
+      totalSentences += 1;
+      if (seenSentences.has(sentence)) {
+        duplicateSentences += 1;
+      } else {
+        seenSentences.add(sentence);
+      }
+    }
+  }
+
+  const allWords = tokenizeWords(scenes.map((s) => s.narration).join(" "));
+  const totalFourGrams = Math.max(0, allWords.length - 3);
+  const uniqueFourGrams = new Set<string>();
+
+  for (let i = 0; i < totalFourGrams; i += 1) {
+    const gram = `${allWords[i]} ${allWords[i + 1]} ${allWords[i + 2]} ${allWords[i + 3]}`;
+    uniqueFourGrams.add(gram);
+  }
+
+  const fourGramUniqueness = totalFourGrams > 0 ? uniqueFourGrams.size / totalFourGrams : 1.0;
+
+  return {
+    totalSentences,
+    duplicateSentences,
+    totalFourGrams,
+    fourGramUniqueness: round4(fourGramUniqueness),
+  };
 }
 
 function scoreDurationCompliance(
@@ -267,19 +331,19 @@ function scoreSarcasmAndContrast(fullNarration: string, wordCount: number): Eval
   const rhetoricalDensity = (questionHits + exclamationHits) / perThousandScale;
 
   // Target densities per 1,000 words for authentic Muzska89 cadence
-  const sarcasmScore = clamp01(sarcasmDensity / 8);
-  const hyperboleScore = clamp01(hyperboleDensity / 7);
-  const contrastScore = clamp01(contrastDensity / 10);
-  const callbackScore = clamp01(callbackDensity / 4);
+  const sarcasmScore = clamp01(sarcasmDensity / 6);
+  const hyperboleScore = clamp01(hyperboleDensity / 6);
+  const contrastScore = clamp01(contrastDensity / 6);
+  const callbackScore = clamp01(callbackDensity / 3);
   const rhetoricalScore = clamp01(rhetoricalDensity / 10);
 
   const composite = round4(
     clamp01(
-      sarcasmScore * 0.28 +
-        hyperboleScore * 0.24 +
+      sarcasmScore * 0.3 +
+        hyperboleScore * 0.25 +
         contrastScore * 0.2 +
-        callbackScore * 0.14 +
-        rhetoricalScore * 0.14,
+        callbackScore * 0.15 +
+        rhetoricalScore * 0.1,
     ),
   );
 
@@ -287,7 +351,7 @@ function scoreSarcasmAndContrast(fullNarration: string, wordCount: number): Eval
     `Rhetorical density (/1k words): sarcasm=${sarcasmDensity.toFixed(1)}, hyperbole=${hyperboleDensity.toFixed(1)}, contrast=${contrastDensity.toFixed(1)}, callbacks=${callbackDensity.toFixed(1)}, punctuation=${rhetoricalDensity.toFixed(1)}.`,
   ];
   if (sarcasmHits === 0) {
-    notes.push("Missing Spanish sarcasm/irony markers.");
+    notes.push("Missing multi-word Spanish sarcasm/irony markers.");
   }
   if (callbackHits === 0) {
     notes.push("No self-deprecation or fourth-wall callback markers detected.");
@@ -320,10 +384,18 @@ function scoreStructuralFidelity(
   }
   const archetypeScore = matchedArchetypes / STRUCTURAL_ARCHETYPES.length;
 
-  const hasTrollVerdict =
-    script.trollScore.score.trim().length > 0 && script.trollScore.verdictLine.trim().length > 0;
-  if (!hasTrollVerdict) {
+  const rawScore = script.trollScore.score.trim();
+  const rawVerdict = script.trollScore.verdictLine.trim();
+  let trollVerdictScore = 0;
+  if (rawScore.length === 0 || rawVerdict.length === 0) {
     notes.push("Missing Muzska-style troll score or verdict line.");
+  } else if (PLAIN_NUMERIC_SCORE_REGEX.test(rawScore)) {
+    trollVerdictScore = 0.25;
+    notes.push(
+      `Plain numeric troll score ("${rawScore}") penalized: Muzska verdicts require an absurd non-numeric gag unit.`,
+    );
+  } else {
+    trollVerdictScore = 1.0;
   }
 
   // Check pacing balance (no single act > 60% of total runtime)
@@ -342,10 +414,7 @@ function scoreStructuralFidelity(
 
   const score = round4(
     clamp01(
-      actCountScore * 0.25 +
-        archetypeScore * 0.45 +
-        (hasTrollVerdict ? 1 : 0) * 0.15 +
-        balanceScore * 0.15,
+      actCountScore * 0.25 + archetypeScore * 0.4 + trollVerdictScore * 0.2 + balanceScore * 0.15,
     ),
   );
 
@@ -370,14 +439,27 @@ function scoreVisualCueDensity(
   let visualCueCount = 0;
   let hyperFrameCount = 0;
   const overlayTypes = new Set<string>();
+  const uniqueOverlayTexts = new Set<string>();
+  const distinctSfx = new Set<string>();
+  const distinctBRoll = new Set<string>();
 
   for (const scene of scenes) {
     if (scene.visualCue.trim().length > 0) {
       visualCueCount += 1;
     }
+    if (scene.sfxCue.trim().length > 0) {
+      distinctSfx.add(normalizeForSearch(scene.sfxCue));
+    }
+    if (scene.bRollQuery.trim().length > 0) {
+      distinctBRoll.add(normalizeForSearch(scene.bRollQuery));
+    }
     if (scene.hyperFrameOverlay.type !== "none") {
       hyperFrameCount += 1;
       overlayTypes.add(scene.hyperFrameOverlay.type);
+      const overlayText = normalizeForSearch(scene.hyperFrameOverlay.text);
+      if (overlayText.length > 0) {
+        uniqueOverlayTexts.add(overlayText);
+      }
     }
   }
 
@@ -403,12 +485,36 @@ function scoreVisualCueDensity(
   const overlayCoverageScore = clamp01(overlayRatio / 0.5);
   const varietyScore = clamp01(overlayTypes.size / 3);
 
+  const overlayTextUniqueness = hyperFrameCount > 0 ? uniqueOverlayTexts.size / hyperFrameCount : 0;
+  const overlayTextScore = clamp01(overlayTextUniqueness / 0.8);
+  const sfxDiversityScore = clamp01(distinctSfx.size / 4);
+  const bRollDiversityScore = clamp01(distinctBRoll.size / 6);
+
+  if (hyperFrameCount > 0 && overlayTextUniqueness < 0.8) {
+    notes.push(
+      `Low overlayText diversity: ${(overlayTextUniqueness * 100).toFixed(0)}% unique (target >= 80%).`,
+    );
+  }
+  if (distinctSfx.size < 4) {
+    notes.push(`Low sfxCue diversity: ${distinctSfx.size} distinct cues (target >= 4).`);
+  }
+  if (distinctBRoll.size < 6) {
+    notes.push(`Low bRollQuery diversity: ${distinctBRoll.size} distinct queries (target >= 6).`);
+  }
+
   const score = round4(
-    clamp01(intervalScore * 0.65 + overlayCoverageScore * 0.2 + varietyScore * 0.15),
+    clamp01(
+      intervalScore * 0.45 +
+        overlayCoverageScore * 0.15 +
+        varietyScore * 0.1 +
+        overlayTextScore * 0.1 +
+        sfxDiversityScore * 0.1 +
+        bRollDiversityScore * 0.1,
+    ),
   );
 
   notes.push(
-    `HyperFrames overlays: ${hyperFrameCount}/${scenes.length} scenes (${overlayTypes.size} distinct types).`,
+    `HyperFrames overlays: ${hyperFrameCount}/${scenes.length} scenes (${overlayTypes.size} types, ${uniqueOverlayTexts.size} unique texts); SFX=${distinctSfx.size}, B-roll=${distinctBRoll.size}.`,
   );
 
   return {
@@ -421,7 +527,11 @@ function scoreVisualCueDensity(
   };
 }
 
-function scoreAntiSlop(fullNarration: string, styleDna?: MuzskaStyleDNA): EvalDimensionScore {
+function scoreAntiSlop(
+  fullNarration: string,
+  repetition: RepetitionStats,
+  styleDna?: MuzskaStyleDNA,
+): { dimension: EvalDimensionScore; failures: string[] } {
   const normalized = normalizeForSearch(fullNarration);
   const clicheSet = new Set<string>(DEFAULT_FORBIDDEN_CLICHES);
   if (styleDna) {
@@ -431,26 +541,76 @@ function scoreAntiSlop(fullNarration: string, styleDna?: MuzskaStyleDNA): EvalDi
   }
 
   const matchedCliches: string[] = [];
-  let totalHits = 0;
+  let clicheHits = 0;
 
   for (const cliche of clicheSet) {
     const hits = countPatternMatches(normalized, [cliche]);
     if (hits > 0) {
-      totalHits += hits;
+      clicheHits += hits;
       matchedCliches.push(`"${cliche}" (x${hits})`);
     }
   }
 
-  const score = round4(clamp01(1.0 - totalHits * 0.2));
-  const notes =
-    matchedCliches.length === 0
-      ? ["Zero AI slop clichés detected."]
-      : [`Detected ${totalHits} AI slop cliché(s): ${matchedCliches.join(", ")}.`];
+  const matchedEncyclopedic: string[] = [];
+  let encyclopedicHits = 0;
+  for (const pattern of ENCYCLOPEDIC_SLOP_PATTERNS) {
+    const hits = countPatternMatches(normalized, [pattern]);
+    if (hits > 0) {
+      encyclopedicHits += hits;
+      matchedEncyclopedic.push(`"${pattern}" (x${hits})`);
+    }
+  }
+
+  const notes: string[] = [];
+  const failures: string[] = [];
+  let penalty = clicheHits * 0.2 + encyclopedicHits * 0.25;
+
+  if (matchedCliches.length > 0) {
+    notes.push(`Detected ${clicheHits} AI slop cliché(s): ${matchedCliches.join(", ")}.`);
+  }
+  if (matchedEncyclopedic.length > 0) {
+    notes.push(
+      `Detected ${encyclopedicHits} Wikipedia/encyclopedic slop pattern(s): ${matchedEncyclopedic.join(", ")}.`,
+    );
+  }
+
+  if (repetition.duplicateSentences > 0) {
+    penalty += repetition.duplicateSentences * 0.25;
+    notes.push(
+      `Detected ${repetition.duplicateSentences} verbatim duplicate sentence(s) out of ${repetition.totalSentences}.`,
+    );
+  }
+  if (repetition.fourGramUniqueness < 0.85) {
+    penalty += (0.85 - repetition.fourGramUniqueness) * 2.5;
+    notes.push(
+      `Low 4-gram uniqueness: ${(repetition.fourGramUniqueness * 100).toFixed(1)}% (target >= 85%).`,
+    );
+  }
+
+  if (repetition.duplicateSentences > 1) {
+    failures.push(
+      `Repetition hard gate failed: ${repetition.duplicateSentences} verbatim duplicate sentences (> 1 allowed).`,
+    );
+  }
+  if (repetition.fourGramUniqueness < 0.78) {
+    failures.push(
+      `Repetition hard gate failed: 4-gram uniqueness ${(repetition.fourGramUniqueness * 100).toFixed(1)}% < 78%.`,
+    );
+  }
+
+  if (notes.length === 0) {
+    notes.push(
+      `Zero AI/encyclopedic slop detected; 4-gram uniqueness ${(repetition.fourGramUniqueness * 100).toFixed(1)}%.`,
+    );
+  }
 
   return {
-    score,
-    weight: WEIGHTS.antiSlopPenalty,
-    notes,
+    dimension: {
+      score: round4(clamp01(1.0 - penalty)),
+      weight: WEIGHTS.antiSlopPenalty,
+      notes,
+    },
+    failures,
   };
 }
 
@@ -483,6 +643,7 @@ export function evaluateScript(
   }
 
   const fullNarration = scenes.map((s) => s.narration).join(" ");
+  const repetition = analyzeRepetition(scenes);
 
   const durationResult = scoreDurationCompliance(
     script,
@@ -499,7 +660,8 @@ export function evaluateScript(
     script.totalEstimatedSeconds,
     maxVisualCueIntervalSeconds,
   );
-  const antiSlopPenalty = scoreAntiSlop(fullNarration, styleDna);
+  const antiSlopResult = scoreAntiSlop(fullNarration, repetition, styleDna);
+  hardGateFailures.push(...antiSlopResult.failures);
 
   const compositeScore = round4(
     clamp01(
@@ -507,7 +669,7 @@ export function evaluateScript(
         sarcasmAndContrast.score * sarcasmAndContrast.weight +
         structuralFidelity.score * structuralFidelity.weight +
         visualResult.dimension.score * visualResult.dimension.weight +
-        antiSlopPenalty.score * antiSlopPenalty.weight,
+        antiSlopResult.dimension.score * antiSlopResult.dimension.weight,
     ),
   );
 
@@ -523,7 +685,7 @@ export function evaluateScript(
       sarcasmAndContrast,
       structuralFidelity,
       visualCueDensity: visualResult.dimension,
-      antiSlopPenalty,
+      antiSlopPenalty: antiSlopResult.dimension,
     },
     wordCount: script.totalWordCount,
     estimatedSeconds: script.totalEstimatedSeconds,
