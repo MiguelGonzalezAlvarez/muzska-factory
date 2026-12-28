@@ -3,6 +3,7 @@ export {
   type FirecrawlAdapterOptions,
   FirecrawlResearchAdapter,
   buildOfflineResearchDossier,
+  isDisambiguationText,
   isEncyclopedicLead,
   parseWikipediaSections,
   researchTopic,

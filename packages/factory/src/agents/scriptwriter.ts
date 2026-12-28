@@ -55,6 +55,25 @@ interface ActBlueprint {
   scenes: SceneBlueprint[];
 }
 
+interface MediaProfile {
+  mediaType: MediaType;
+  singular: string;
+  article: string;
+  verbAction: string;
+  titleCardSubtext: string;
+  act1ExitPenalty: string;
+  act2HypeAction: string;
+  act2PremiseAction: string;
+  act2CorporateStamp: string;
+  act2HookTrapNarration: string;
+  act2HookTrapOverlay: string;
+  act2HookTrapSubtext: string;
+  act3BenchmarkLine: string;
+  act5MemeOverlay: string;
+  trollScore: string;
+  trollVerdict: string;
+}
+
 export const DEFAULT_MUZSKA_STYLE_DNA: MuzskaStyleDNA = {
   id: "muzska-poniendo-a-parir",
   version: "v1",
@@ -265,18 +284,25 @@ function pickAt<T>(items: readonly T[], index: number, fallback: T): T {
   return items[index % items.length] ?? fallback;
 }
 
-function mediaNoun(mediaType: MediaType): {
-  singular: string;
-  article: string;
-  verbAction: string;
-  trollScore: string;
-  trollVerdict: string;
-} {
+function getMediaProfile(mediaType: MediaType): MediaProfile {
   if (mediaType === "videogame") {
     return {
+      mediaType,
       singular: "videojuego",
       article: "este juego",
       verbAction: "jugar",
+      titleCardSubtext: "Autopsia jugable sin anestesia",
+      act1ExitPenalty: "pedir reembolsos",
+      act2HypeAction: "reservaba ediciones coleccionista a ciegas",
+      act2PremiseAction: "ser jugada a las tres de la madrugada",
+      act2CorporateStamp: "HUMO AAA",
+      act2HookTrapNarration:
+        "Es el truco clásico para que se cierre la ventana de devolución antes de que descubras el pastel.",
+      act2HookTrapOverlay: "REEMBOLSO CADUCADO",
+      act2HookTrapSubtext: "Caíste en la trampa",
+      act3BenchmarkLine:
+        "Si lo pones al lado de referentes clásicos como Dark Souls o los grandes hitos hechos con la mitad de presupuesto y el triple de oficio, el contraste da vértigo.",
+      act5MemeOverlay: "NO ES UN BUG, ES ARTE",
       trollScore: "6,5 hitboxes fantasmas y un ascensor imposible de 10",
       trollVerdict:
         "Te prometieron el santo grial del género y te dieron un festival de parches Día Uno con chispazos brillantes.",
@@ -284,18 +310,44 @@ function mediaNoun(mediaType: MediaType): {
   }
   if (mediaType === "series") {
     return {
+      mediaType,
       singular: "serie",
       article: "esta serie",
       verbAction: "ver",
+      titleCardSubtext: "Autopsia televisiva sin anestesia",
+      act1ExitPenalty: "cancelar la suscripción",
+      act2HypeAction: "se preparaba para el maratón definitivo de madrugada",
+      act2PremiseAction: "ser devorada de un tirón un fin de semana",
+      act2CorporateStamp: "HUMO DE STREAMING",
+      act2HookTrapNarration:
+        "Es el clásico piloto trampa diseñado para engancharte al algoritmo antes de desinflarse en el episodio tres.",
+      act2HookTrapOverlay: "PILOTO TRAMPA ACTIVADO",
+      act2HookTrapSubtext: "El algoritmo ya te atrapó",
+      act3BenchmarkLine:
+        "Si la pones al lado de referentes televisivos como Breaking Bad, Chernobyl o las primeras temporadas de Juego de Tronos, el contraste da vértigo.",
+      act5MemeOverlay: "NO ES RELLENO, ES LORE",
       trollScore: "3 cliffhangers de relleno y medio guion sobre 10",
       trollVerdict:
         "Presupuesto de superproducción desperdiciado en diálogos de ascensor y giros que se ven venir desde Marte.",
     };
   }
   return {
+    mediaType,
     singular: "película",
     article: "esta película",
     verbAction: "aguantar",
+    titleCardSubtext: "Autopsia cinematográfica sin anestesia",
+    act1ExitPenalty: "reclamar dos horas de su vida",
+    act2HypeAction: "hacía cola en el cine el viernes del estreno",
+    act2PremiseAction: "ser disfrutada en pantalla grande con palomitas",
+    act2CorporateStamp: "HUMO DE TAQUILLA",
+    act2HookTrapNarration:
+      "Es el anzuelo clásico del primer acto para que ya hayas pagado la entrada cuando el guion decide estrellarse.",
+    act2HookTrapOverlay: "ENTRADA YA PAGADA",
+    act2HookTrapSubtext: "Tarde para salir de la sala",
+    act3BenchmarkLine:
+      "Si la comparas con referentes del cine como El Señor de los Anillos, Mad Max o Blade Runner hechos con oficio de verdad, el contraste da vértigo.",
+    act5MemeOverlay: "NO ES UN FALLO, ES CINE",
     trollScore: "4 explosiones de CGI sin guion de 10",
     trollVerdict:
       "Un tráiler glorioso enganchado a dos horas de conveniencias narrativas y humo en pantalla gigante.",
@@ -324,10 +376,9 @@ function buildDeterministicActs(
 ): { acts: ActBlueprint[]; trollScore: { score: string; verdictLine: string } } {
   const { title, mediaType, facts, flaws, controversies, memes, footageQueries } = dossier;
   const redeemingQualities = dossier.redeemingQualities ?? [];
-  const media = mediaNoun(mediaType);
+  const media = getMediaProfile(mediaType);
   const sfx = style.audioCues.sfxPalette;
 
-  // Semantic catchphrase selection so intro fires ONLY in Act 1 intro, never mid-act
   const greeting = findCatchphrase(style.catchphrases, /rusos/i, "¡Muy buenas, rusos!");
   const introWelcome = findCatchphrase(
     style.catchphrases,
@@ -355,13 +406,12 @@ function buildDeterministicActs(
     "Y si os ha gustado, fantástico; y si no, a llorar a la llorería.",
   );
 
-  // Pull unique items without repeating across adjacent slots
   const factAt = (idx: number, fallback: string) => facts[idx] ?? fallback;
   const flawAt = (idx: number, fallback: string) => flaws[idx] ?? fallback;
   const contAt = (idx: number, fallback: string) => controversies[idx] ?? fallback;
   const memeAt = (idx: number, fallback: string) => memes[idx] ?? fallback;
   const redeemingAt = (idx: number, fallback: string) => redeemingQualities[idx] ?? fallback;
-  const q = (idx: number) => pickAt(footageQueries, idx, `${title} gameplay critique clip ${idx}`);
+  const q = (idx: number) => pickAt(footageQueries, idx, `${title} ${mediaType} critique ${idx}`);
   const fx = (idx: number) => pickAt(sfx, idx, "smash-cut-whoosh");
 
   const act1: ActBlueprint = {
@@ -381,18 +431,18 @@ function buildDeterministicActs(
         pacingNote: "Seco y cómplice, pausa breve antes del golpe de cabecera.",
       },
       {
-        narration: `${greeting} ${introWelcome} Hoy subimos a la mesa de autopsias a ${title}, ${media.article} que media internet defendió como la cumbre del arte moderno mientras la otra media lo usa como prueba legal para pedir reembolsos. Agarraos el sombrero, que no vamos a dejar títere con cabeza.`,
+        narration: `${greeting} ${introWelcome} Hoy subimos a la mesa de autopsias a ${title}, ${media.article} que media internet defendió como la cumbre del arte moderno mientras la otra media la usa como excusa para ${media.act1ExitPenalty}. Agarraos el sombrero, que no vamos a dejar títere con cabeza.`,
         visualCue: `Entrada explosiva de cabecera Poniendo a Parir con montaje frenético de clips de ${title}.`,
         overlayType: "title-card",
         overlayText: `PONIENDO A PARIR: ${title.toUpperCase()}`,
-        overlaySubtext: `Autopsia sin anestesia (${media.singular})`,
+        overlaySubtext: media.titleCardSubtext,
         animation: "shake",
         sfxCue: fx(1),
         bRollQuery: q(0),
         pacingNote: "Energía alta de cabecera, ritmo rápido sin pausas muertas.",
       },
       {
-        narration: `Antes de que salten los abogados de oficio en los comentarios acusándome de no captar la visión trascendental del director: calma, fieras. Me he tragado ${title} entero, de principio a créditos, con sus chispazos decentes y sus crímenes contra el sentido común. Spoiler: sale regular tirando a siniestro total.`,
+        narration: `Antes de que salten los abogados de oficio en los comentarios acusándome de no captar la visión trascendental del equipo creativo: calma, fieras. Me he tragado ${title} de principio a créditos, con sus chispazos decentes y sus crímenes contra el sentido común. Spoiler: sale regular tirando a siniestro total.`,
         visualCue: `Pantalla dividida entre comentarios indignados ficticios y clip absurdo de ${title}.`,
         overlayType: "sarcastic-popup",
         overlayText: "SÍ, ME LO HE TERMINADO",
@@ -407,7 +457,7 @@ function buildDeterministicActs(
         visualCue: `Transición rápida comparando un plano inspirado con un tropiezo ridículo de ${title}.`,
         overlayType: "sarcastic-popup",
         overlayText: "POTENCIAL ENTERRADO",
-        overlaySubtext: "Expediente X de diseño",
+        overlaySubtext: "Expediente X creativo",
         animation: "slide",
         sfxCue: fx(4),
         bRollQuery: q(2),
@@ -433,7 +483,7 @@ function buildDeterministicActs(
     title: "Premise, Marketing Hype vs Cold Reality",
     scenes: [
       {
-        narration: `Rebobinemos hasta la campaña de promoción, cuando los tráilers de ${title} retumbaban con trompetas apocalípticas y la gente reservaba ediciones coleccionista a ciegas. ${marketingCatch} Te lo vendían como si fuese a curar la calvicie y arreglar el tráfico de los lunes.`,
+        narration: `Rebobinemos hasta la campaña de promoción, cuando los tráilers de ${title} retumbaban con trompetas apocalípticas y la gente ${media.act2HypeAction}. ${marketingCatch} Te lo vendían como si fuese a curar la calvicie y arreglar el tráfico de los lunes.`,
         visualCue: "Montaje del tráiler oficial con brillos dorados exagerados y tono paródico.",
         overlayType: "chapter-banner",
         overlayText: "ACTO II: HYPE CONTRA REALIDAD",
@@ -444,7 +494,7 @@ function buildDeterministicActs(
         pacingNote: "Tono épico paródico imitando locutor de tráiler.",
       },
       {
-        narration: `Y claro, uno pica el anzuelo con la guardia baja. ${factAt(0, `${title} prometió revolucionar el género con ambición desmedida.`)} Sobre el papel la propuesta sonaba a gloria bendita, con una premisa oscura y ambiciosa que pedía a gritos ser jugada a las tres de la madrugada. En realidad, el golpe llega en cuanto termina la presentación.`,
+        narration: `Y claro, uno pica el anzuelo con la guardia baja. ${factAt(0, `${title} prometió marcar una época con una ambición desmedida.`)} Sobre el papel la propuesta sonaba a gloria bendita, con una premisa oscura y ambiciosa que pedía a gritos ${media.act2PremiseAction}. En realidad, el golpe llega en cuanto termina la presentación.`,
         visualCue: `Corte brusco con vinilo rayado pasando del tráiler al momento más cutre de ${title}.`,
         overlayType: "sarcastic-popup",
         overlayText: "LO QUE PEDISTE VS LO QUE LLEGÓ",
@@ -455,7 +505,7 @@ function buildDeterministicActs(
         pacingNote: "Caída brusca de ritmo para maximizar el contraste.",
       },
       {
-        narration: `Ahí te sacude la cruda realidad como una puerta giratoria sin freno. ${factAt(1, `El desarrollo de ${title} arrastró recortes visibles y dirección partida en dos.`)} No hablamos de un par de aristas sin pulir: da la sensación de que dos equipos trabajaron en plantas distintas del edificio sin hablarse ni en la máquina del café.`,
+        narration: `Ahí te sacude la cruda realidad como una puerta giratoria sin freno. ${factAt(1, `La producción de ${title} arrastró recortes visibles y decisiones partidas en dos.`)} No hablamos de un par de aristas sin pulir: da la sensación de que dos equipos trabajaron en plantas distintas del edificio sin hablarse ni en la máquina del café.`,
         visualCue: `Comparativa lado a lado con lupa digital destacando inconsistencias en ${title}.`,
         overlayType: "sarcastic-popup",
         overlayText: "COMUNICACIÓN INTERNA: CERO",
@@ -463,11 +513,11 @@ function buildDeterministicActs(
         animation: "pop",
         sfxCue: fx(3),
         bRollQuery: q(4),
-        pacingNote: "Ritmo ágil, enfatizando el choque interno de desarrollo.",
+        pacingNote: "Ritmo ágil, enfatizando el choque interno de producción.",
       },
       {
-        narration: `Y ojito con la tormenta que estalló desde la primera semana: ${contAt(0, `El contraste brutal entre los adelantos de ${title} y el producto final.`)} Cada vez que la comunidad señalaba un recorte descarado, salía un portavoz con traje caro jurando que todo formaba parte de la visión creativa original. Claro que sí, campeón.`,
-        visualCue: `Captura estilizada de comunicado corporativo con sello rojo gigante de "HUMO AAA".`,
+        narration: `Y ojito con la tormenta que estalló desde la primera semana: ${contAt(0, `El contraste brutal entre los adelantos de ${title} y el producto final.`)} Cada vez que el público señalaba un recorte descarado, salía un portavoz con traje caro jurando que todo formaba parte de la visión creativa original. Claro que sí, campeón.`,
+        visualCue: `Captura estilizada de comunicado corporativo con sello rojo gigante de "${media.act2CorporateStamp}".`,
         overlayType: "sarcastic-popup",
         overlayText: "VISIÓN CREATIVA™",
         overlaySubtext: "Traducción: no llegábamos a fecha",
@@ -477,7 +527,7 @@ function buildDeterministicActs(
         pacingNote: "Sarcasmo punzante, subida ligera de energía.",
       },
       {
-        narration: `Mientras tanto, cierta prensa especializada repartía sobresalientes como si caducaran el martes, y el público normal se miraba con cara de póker. ${contAt(2, "La brecha abismal entre notas infladas y la experiencia real de los usuarios.")} Te hace dudar seriamente si a las redacciones les mandaron la versión del universo paralelo.`,
+        narration: `Mientras tanto, cierta prensa especializada repartía sobresalientes como si caducaran el martes, y el público normal se miraba con cara de póker. ${contAt(2, "La brecha abismal entre notas infladas y la experiencia real de la audiencia.")} Te hace dudar seriamente si a las redacciones les mandaron la versión del universo paralelo.`,
         visualCue:
           "Tarjeta paródica de nota de prensa inflada desplomándose con efecto de grillos.",
         overlayType: "scorecard",
@@ -491,20 +541,20 @@ function buildDeterministicActs(
         pacingNote: "Pausa cómica breve con grillos tras la pregunta retórica.",
       },
       {
-        narration: `Lo más retorcido es que durante los primeros treinta minutos ${title} casi te convence. Saca sus mejores galas, te suelta un par de planos resultones y piensas: oye, igual internet exageraba y esto está apañado. ¡Pobre iluso! Es el truco clásico para que se cierre la ventana de devolución.`,
+        narration: `Lo más retorcido es que durante los primeros treinta minutos ${title} casi te convence. Saca sus mejores galas, te suelta un par de planos resultones y piensas: oye, igual internet exageraba y esto está apañado. ¡Pobre iluso! ${media.act2HookTrapNarration}`,
         visualCue:
           "Reloj acelerado avanzando mientras la ilusión se convierte en desesperación pura.",
         overlayType: "sarcastic-popup",
-        overlayText: "REEMBOLSO CADUCADO",
-        overlaySubtext: "Caíste en la trampa",
+        overlayText: media.act2HookTrapOverlay,
+        overlaySubtext: media.act2HookTrapSubtext,
         animation: "zoom",
         sfxCue: fx(1),
         bRollQuery: q(0),
         pacingNote: "Construye tensión cómica hacia el análisis del núcleo.",
       },
       {
-        narration: `Porque en cuanto cruzas el prólogo bonito y entras en la chicha real, el decorado de cartón piedra se viene abajo con estrépito. ${escalateCatch} Abramos el capó de una vez para ver qué engendro han atornillado aquí dentro.`,
-        visualCue: "Barrido metálico de transición hacia el tercer acto con clip de fallo técnico.",
+        narration: `Porque en cuanto cruzas el arranque bonito y entras en la chicha real, el decorado de cartón piedra se viene abajo con estrépito. ${escalateCatch} Abramos el capó de una vez para ver qué engendro han atornillado aquí dentro.`,
+        visualCue: `Barrido metálico de transición hacia el tercer acto con clip llamativo de ${title}.`,
         overlayType: "sarcastic-popup",
         overlayText: "ABRIENDO EL CAPÓ",
         overlaySubtext: "Sale humo negro a presión",
@@ -522,7 +572,7 @@ function buildDeterministicActs(
     title: "Core Mechanics / Plot & Pacing Dissection",
     scenes: [
       {
-        narration: `Entramos en la sala de máquinas de ${title}. Si ${media.article} hace aguas en sus cimientos, da igual cuántos fuegos artificiales le pegues por encima. Y aquí el primer bofetón llega sin avisar: ${flawAt(0, `Un diseño central roto en ${title} que confunde cantidad con calidad.`)}`,
+        narration: `Entramos en la sala de máquinas de ${title}. Si ${media.article} hace aguas en sus cimientos, da igual cuántos fuegos artificiales le pegues por encima. Y aquí el primer bofetón llega sin avisar: ${flawAt(0, `Un problema estructural en ${title} que confunde cantidad con calidad.`)}`,
         visualCue: `Banner del Acto 3 sobre plano central de ${title} con anotaciones tácticas en rojo.`,
         overlayType: "chapter-banner",
         overlayText: "ACTO III: AUTOPSIA DEL NÚCLEO",
@@ -534,10 +584,10 @@ function buildDeterministicActs(
       },
       {
         narration: `En serio, párate a imaginar la reunión donde alguien dibujó esto en una pizarra blanca y nadie levantó la mano para decir: oye, jefe, igual esto es un coñazo bíblico para quien tenga que ${media.verbAction} esto un viernes por la noche. Silencio absoluto en la sala y luz verde.`,
-        visualCue: "Clip repetido en bucle rápido mostrando la frustración de ese diseño.",
+        visualCue: "Clip repetido en bucle rápido mostrando la frustración de ese tramo.",
         overlayType: "sarcastic-popup",
         overlayText: "NADIE DIJO QUE NO EN REUNIÓN",
-        overlaySubtext: "Diseño aprobado por inercia",
+        overlaySubtext: "Aprobado por pura inercia",
         animation: "pop",
         sfxCue: fx(2),
         bRollQuery: q(2),
@@ -548,25 +598,26 @@ function buildDeterministicActs(
         visualCue: `Metáfora visual con texto gigante de receta prohibida sobre montaje de ${title}.`,
         overlayType: "sarcastic-popup",
         overlayText: "PAELLA CON PIÑA Y NOCILLA",
-        overlaySubtext: "Diseño por comité 101",
+        overlaySubtext: "Creatividad por comité 101",
         animation: "shake",
         sfxCue: fx(1),
         bRollQuery: q(2),
         pacingNote: "Remate con analogía culinaria absurda.",
       },
       {
-        narration: `Seguimos bajando por la madriguera y nos estampamos contra el segundo pilar agrietado: ${flawAt(1, "Colisiones y respuestas erráticas que castigan sin justicia.")} Hay instantes en los que notas que ${title} no busca entretenerte, busca entrenarte para sobrevivir a una mudanza en agosto sin ascensor.`,
-        visualCue: "Cámara lenta dramática señalando con flecha roja el fallo exacto en pantalla.",
+        narration: `Seguimos bajando por la madriguera y nos estampamos contra el segundo pilar agrietado: ${flawAt(1, "Decisiones internas erráticas que rompen la credibilidad del conjunto.")} Hay instantes en los que notas que ${title} no busca entretenerte, busca entrenarte para sobrevivir a una mudanza en agosto sin ascensor.`,
+        visualCue:
+          "Cámara lenta dramática señalando con flecha roja el momento exacto en pantalla.",
         overlayType: "sarcastic-popup",
         overlayText: "MUDANZA EN AGOSTO SIN ASCENSOR",
-        overlaySubtext: "Experiencia de usuario premium",
+        overlaySubtext: "Prueba de resistencia mental",
         animation: "zoom",
         sfxCue: fx(3),
         bRollQuery: q(2),
         pacingNote: "Énfasis en cámara lenta y comentario ácido.",
       },
       {
-        narration: `Y para redondear la faena, entra sin llamar el tercer invitado indeseable: ${flawAt(2, "Una cámara o montaje que boicotea los momentos clave.")} Te juro que cada vez que pasa esto, en algún rincón remoto un veterano del diseño clásico suspira mirando al horizonte mientras apaga la luz del estudio.`,
+        narration: `Y para redondear la faena, entra sin llamar el tercer invitado indeseable: ${flawAt(2, "Una puesta en escena que boicotea los momentos clave.")} Te juro que cada vez que pasa esto, en algún rincón remoto un veterano del oficio clásico suspira mirando al horizonte mientras apaga la luz del estudio.`,
         visualCue: "Plano desencajado con vibración de pantalla y subtítulo irónico.",
         overlayType: "sarcastic-popup",
         overlayText: "FUNDAMENTOS: 404 NOT FOUND",
@@ -577,10 +628,10 @@ function buildDeterministicActs(
         pacingNote: "Hipérbole limpia con timing cómico.",
       },
       {
-        narration: `Luego está el reciclaje sin pudor ninguno. ${flawAt(3, "Reciclaje descarado de situaciones y enfrentamientos repetidos.")} Te lo presentan con fanfarria solemne como si fuese una revelación histórica y tú estás desde el sofá señalando la tele: ¡eh, que a este ya me lo crucé hace cuarenta minutos con bufanda azul!`,
+        narration: `Luego está el reciclaje sin pudor ninguno. ${flawAt(3, "Reciclaje descarado de situaciones y giros repetidos.")} Te lo presentan con fanfarria solemne como si fuese una revelación histórica y tú estás desde el sofá señalando la tele: ¡eh, que esto ya me lo colaron hace cuarenta minutos con distinta iluminación!`,
         visualCue: `Comparativa "antes y después" idéntica salvo un filtro de color ridículo.`,
         overlayType: "sarcastic-popup",
-        overlayText: "CTRL+C Y CTRL+V CON BUFANDA",
+        overlayText: "CTRL+C Y CTRL+V CON FILTRO",
         overlaySubtext: "Ahorro creativo extremo",
         animation: "pop",
         sfxCue: fx(0),
@@ -588,7 +639,7 @@ function buildDeterministicActs(
         pacingNote: "Energía ascendente, voz de indignación juguetona.",
       },
       {
-        narration: `Tampoco ayuda que la coherencia interna desaparezca a ratos. ${factAt(3, "La comunidad recopiló decenas de contradicciones y fallos graves de equilibrio.")} Pasas media obra aprendiendo sus normas y, de pronto, en el siguiente tramo las reglas se piden una excedencia y se van de vacaciones a Benidorm sin dejar nota.`,
+        narration: `Tampoco ayuda que la coherencia interna desaparezca a ratos. ${factAt(3, "La audiencia recopiló decenas de contradicciones imposibles de justificar.")} Pasas media obra aprendiendo sus normas y, de pronto, en el siguiente tramo las reglas se piden una excedencia y se van de vacaciones a Benidorm sin dejar nota.`,
         visualCue: `Texto cruzando la pantalla con maleta animada diciendo "Normas de vacaciones".`,
         overlayType: "sarcastic-popup",
         overlayText: "COHERENCIA EN BENIDORM",
@@ -610,8 +661,7 @@ function buildDeterministicActs(
         pacingNote: "Analogía seca del dentista, gran claridad argumental.",
       },
       {
-        narration:
-          "Si lo pones al lado de referentes clásicos como Dark Souls o los grandes hitos hechos con la mitad de presupuesto y el triple de oficio, el contraste da vértigo. Nadie pedía reinventar la rueda; bastaba con no ponerle ruedas cuadradas al coche y llamarlo innovación disruptiva.",
+        narration: `${media.act3BenchmarkLine} Nadie pedía reinventar la rueda; bastaba con no ponerle ruedas cuadradas al coche y llamarlo innovación disruptiva.`,
         visualCue: "Montaje rápido de contraste con transición seca hacia el acto del rant.",
         overlayType: "sarcastic-popup",
         overlayText: "RUEDAS CUADRADAS™",
@@ -719,10 +769,10 @@ function buildDeterministicActs(
         pacingNote: "Ritmo de ametralladora, cortes dinámicos.",
       },
       {
-        narration: `Medalla de plata en el salón de la fama comunitario: ${memeAt(1, '"No es un fallo, es inmersión vanguardista".')} Resulta admirable ver cómo el público convierte en comedia de oro todo lo que el equipo de relaciones públicas intentó barrer debajo de la alfombra.`,
+        narration: `Medalla de plata en el salón de la fama comunitario: ${memeAt(1, '"No es un fallo, es vanguardia incomprendida".')} Resulta admirable ver cómo el público convierte en comedia de oro todo lo que el equipo de relaciones públicas intentó barrer debajo de la alfombra.`,
         visualCue: `Popup estilo meme con zoom rápido sobre un momento ridículo de ${title}.`,
         overlayType: "callback-meme",
-        overlayText: "NO ES UN BUG, ES ARTE",
+        overlayText: media.act5MemeOverlay,
         overlaySubtext: "Sello de calidad comunitaria",
         animation: "zoom",
         sfxCue: fx(1),
@@ -730,7 +780,7 @@ function buildDeterministicActs(
         pacingNote: "Entrega rápida con remate seco.",
       },
       {
-        narration: `¿Os acordáis de aquella ilusión inocente del minuto uno cuando nos sentábamos con el café pensando que esto iba a ser maravilloso? Pues aquí vuelve con sombrero nuevo: ${memeAt(2, '"Aguanta catorce horas que luego despega".')} El clásico argumento de secuestro emocional.`,
+        narration: `¿Os acordáis de aquella ilusión inocente del minuto uno cuando nos sentábamos con el café pensando que esto iba a ser maravilloso? Pues aquí vuelve con sombrero nuevo: ${memeAt(2, '"Aguanta un poco más que luego despega".')} El clásico argumento de secuestro emocional.`,
         visualCue: "Callback visual rescatando el gag del café del Acto 1 con sello cómico.",
         overlayType: "callback-meme",
         overlayText: "CALLBACK DEL MINUTO UNO",
@@ -741,7 +791,7 @@ function buildDeterministicActs(
         pacingNote: "Callback explícito al cold open del acto 1.",
       },
       {
-        narration: `Y cerrando el podio legendario: ${memeAt(3, `"El verdadero jefe final de ${title} era el control de calidad".`)} Hablando en serio, leer hilos y montajes sobre ${title} me regaló diez veces más carcajadas limpias que la propia obra. Eso sí que es retorno de inversión.`,
+        narration: `Y cerrando el podio legendario: ${memeAt(3, `"El verdadero rival de ${title} estaba detrás de las cámaras".`)} Hablando en serio, leer hilos y montajes sobre ${title} me regaló diez veces más carcajadas limpias que la propia obra. Eso sí que es retorno de inversión.`,
         visualCue: `Trofeo animado sobre collage de momentos absurdos de ${title}.`,
         overlayType: "callback-meme",
         overlayText: "MEMES > PRODUCTO FINAL",
@@ -783,7 +833,7 @@ function buildDeterministicActs(
       },
       {
         narration:
-          "Si ya eres fan incondicional y disfrutas perdonándole las costuras porque conectas con su ambientación, seguro que le rascas unas cuantas horas entretenidas entre resoplido y resoplido. En cambio, si valoras tu tiempo libre y exiges un conjunto redondo, sal corriendo sin mirar atrás.",
+          "Si ya eres fan incondicional y disfrutas perdonándole las costuras porque conectas con su ambientación, seguro que le rascas unos cuantos ratos entretenidos entre resoplido y resoplido. En cambio, si valoras tu tiempo libre y exiges un conjunto redondo, sal corriendo sin mirar atrás.",
         visualCue: `Checklist rápida de "Para quién sí / Para quién no" con cruces rojas animadas.`,
         overlayType: "sarcastic-popup",
         overlayText: "¿MERECE TU TIEMPO?",
@@ -845,7 +895,7 @@ interface ExpansionBeatDef {
   actIndex: number;
   build: (ctx: {
     title: string;
-    media: ReturnType<typeof mediaNoun>;
+    media: MediaProfile;
     flaw: string;
     fact: string;
     redeeming: string;
@@ -855,14 +905,14 @@ interface ExpansionBeatDef {
 }
 
 /**
- * 16 completely distinct analytical/comedic beat templates so 12+ minute scripts
- * NEVER loop a 3-template expansion or repeat phrasing across scenes.
+ * 16 completely distinct, MediaType-aware analytical/comedic beats so 12+ min scripts
+ * NEVER loop templates or leak videogame vocabulary into series/movie scripts.
  */
 const EXPANSION_BEATS: ExpansionBeatDef[] = [
   {
-    actIndex: 1, // Act 2: E3 / trailers vs final build
+    actIndex: 1,
     build: ({ title, sfx, query }) => ({
-      narration: `Si comparas las capturas promocionales de ${title} con lo que acabas viendo en tu pantalla, parece un anuncio de hamburguesas de comida rápida: en la foto brilla como oro puro y en la bandeja llega aplastada y tibia. Por si fuera poco, todavía hay quien jura que la iluminación original era opcional.`,
+      narration: `Si comparas las imágenes promocionales de ${title} con lo que acabas viendo en pantalla, parece un anuncio de hamburguesas de comida rápida: en la foto brilla como oro puro y en la bandeja llega aplastada y tibia. Por si fuera poco, todavía hay quien jura que el acabado prometido era secundario.`,
       visualCue: `Split-screen comparativo entre promo brillante y escena real apagada de ${title}.`,
       overlayType: "sarcastic-popup",
       overlayText: "EFECTO HAMBURGUESA",
@@ -874,51 +924,135 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 2, // Act 3: Level design & impossible geometry
-    build: ({ title, sfx, query }) => ({
-      narration: `Hablemos de geografía y estructura interna en ${title}, porque aquí los planos los dibujó alguien tras cuatro cafés dobles sin dormir. Pasas de una zona a otra sin transición lógica, como si hubiesen cosido mapas sueltos con celo transparente esperando que nadie mirase hacia arriba.`,
-      visualCue: `Diagrama paródico con flechas imposibles sobre escenarios de ${title}.`,
-      overlayType: "sarcastic-popup",
-      overlayText: "ARQUITECTURA IMPOSIBLE",
-      overlaySubtext: "Pegado con celo transparente",
-      animation: "shake",
-      sfxCue: sfx,
-      bRollQuery: query,
-      pacingNote: "Ritmo ágil con indignación juguetona.",
-    }),
+    actIndex: 2,
+    build: ({ title, media, sfx, query }) => {
+      if (media.mediaType === "videogame") {
+        return {
+          narration: `Hablemos de geografía y estructura interna en ${title}, porque aquí los planos los dibujó alguien tras cuatro cafés dobles sin dormir. Pasas de una zona a otra sin transición lógica, como si hubiesen cosido escenarios sueltos con celo transparente esperando que nadie mirase hacia arriba.`,
+          visualCue: `Diagrama paródico con flechas imposibles sobre escenarios de ${title}.`,
+          overlayType: "sarcastic-popup",
+          overlayText: "ARQUITECTURA IMPOSIBLE",
+          overlaySubtext: "Pegado con celo transparente",
+          animation: "shake",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Ritmo ágil con indignación juguetona.",
+        };
+      }
+      if (media.mediaType === "series") {
+        return {
+          narration: `Hablemos de la estructura narrativa y las líneas temporales de ${title}, porque aquí la escaleta la ordenó alguien tras cuatro cafés dobles sin dormir. Saltas entre épocas y tramas sin aviso ni brújula, obligándote a sacar una pizarra con chinchetas solo para saber en qué año ocurre cada escena.`,
+          visualCue: `Diagrama paródico con flechas temporales cruzadas sobre escenas de ${title}.`,
+          overlayType: "sarcastic-popup",
+          overlayText: "LÍNEA TEMPORAL IMPOSIBLE",
+          overlaySubtext: "Hace falta brújula y mapa",
+          animation: "shake",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Ritmo ágil con indignación juguetona.",
+        };
+      }
+      return {
+        narration: `Hablemos de la geografía de escenas y el montaje de ${title}, porque aquí las transiciones las pegó alguien con prisas de madrugada. Los personajes se teletransportan entre ciudades en medio minuto sin explicación alguna, rompiendo cualquier sensación de viaje o peligro real.`,
+        visualCue: `Mapa paródico con saltos imposibles entre planos de ${title}.`,
+        overlayType: "sarcastic-popup",
+        overlayText: "MONTAJE CON TELETRANSPORTE",
+        overlaySubtext: "Geografía opcional en el guion",
+        animation: "shake",
+        sfxCue: sfx,
+        bRollQuery: query,
+        pacingNote: "Ritmo ágil con indignación juguetona.",
+      };
+    },
   },
   {
-    actIndex: 2, // Act 3: UI, menus & clunky UX
-    build: ({ title, flaw, sfx, query }) => ({
-      narration: `Otro apartado que pide a gritos una intervención urgente es la presentación práctica del día a día: ${flaw} Navegar por sus opciones y avisos resulta tan amable como rellenar la declaración de la renta a oscuras con un bolígrafo sin tinta. Menos mal que la paciencia es gratis.`,
-      visualCue: `Zoom irónico sobre menús sobrecargados o transiciones lentas en ${title}.`,
-      overlayType: "sarcastic-popup",
-      overlayText: "UX DE HACIENDA EN AGOSTO",
-      overlaySubtext: "Seis clics para lo básico",
-      animation: "pop",
-      sfxCue: sfx,
-      bRollQuery: query,
-      pacingNote: "Sarcasmo cotidiano español.",
-    }),
+    actIndex: 2,
+    build: ({ title, media, flaw, sfx, query }) => {
+      if (media.mediaType === "videogame") {
+        return {
+          narration: `Otro apartado que pide a gritos una intervención urgente es la presentación práctica del día a día: ${flaw} Navegar por sus opciones y avisos resulta tan amable como rellenar la declaración de la renta a oscuras con un bolígrafo sin tinta. Menos mal que la paciencia es gratis.`,
+          visualCue: `Zoom irónico sobre menús sobrecargados o transiciones lentas en ${title}.`,
+          overlayType: "sarcastic-popup",
+          overlayText: "UX DE HACIENDA EN AGOSTO",
+          overlaySubtext: "Seis clics para lo básico",
+          animation: "pop",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Sarcasmo cotidiano español.",
+        };
+      }
+      if (media.mediaType === "series") {
+        return {
+          narration: `Otro vicio imperdonable de la televisión moderna que golpea de lleno a ${title}: ${flaw} Estirar una trama de tres episodios hasta completar ocho horas por cuota de plataforma convierte cada capítulo intermedio en una sala de espera sin revistas. Menos mal que la paciencia es gratis.`,
+          visualCue: `Reloj de arena gigante girando sobre una escena lenta de ${title}.`,
+          overlayType: "sarcastic-popup",
+          overlayText: "OCHO HORAS PARA UN PELÍCULA",
+          overlaySubtext: "Relleno estirado por contrato",
+          animation: "pop",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Sarcasmo cotidiano español.",
+        };
+      }
+      return {
+        narration: `Otro mal endémico de las superproducciones que arrastra ${title}: ${flaw} Inflar el metraje más allá de las dos horas cuando la historia se queda sin gasolina a los cuarenta minutos convierte la butaca en una prueba de resistencia olímpica. Una tijera a tiempo habría hecho milagros.`,
+        visualCue: `Tijeras animadas pidiendo paso sobre el metraje de ${title}.`,
+        overlayType: "sarcastic-popup",
+        overlayText: "METRAJE INFLADO SIN GASOLINA",
+        overlaySubtext: "Tijera perdida en montaje",
+        animation: "pop",
+        sfxCue: sfx,
+        bRollQuery: query,
+        pacingNote: "Sarcasmo cotidiano español.",
+      };
+    },
   },
   {
-    actIndex: 2, // Act 3: AI & physics jank
-    build: ({ title, sfx, query }) => ({
-      narration: `Y cuando crees que ya le has tomado la medida a ${title}, la lógica de comportamiento decide improvisar por su cuenta. Reacciones absurdas, trayectorias que desafían a Isaac Newton y momentos dignos de un teatro de marionetas con los hilos enredados. Bravo, aplausos lentos.`,
-      visualCue: `Repetición en cámara lenta de un fallo absurdo de IA o física en ${title}.`,
-      overlayType: "sarcastic-popup",
-      overlayText: "NEWTON PIDE EXPLICACIONES",
-      overlaySubtext: "Física experimental sin licencia",
-      animation: "shake",
-      sfxCue: sfx,
-      bRollQuery: query,
-      pacingNote: "Aplausos irónicos y corte seco.",
-    }),
+    actIndex: 2,
+    build: ({ title, media, sfx, query }) => {
+      if (media.mediaType === "videogame") {
+        return {
+          narration: `Y cuando crees que ya le has tomado la medida a ${title}, la lógica de comportamiento decide improvisar por su cuenta. Reacciones absurdas, trayectorias que desafían a Isaac Newton y momentos dignos de un teatro de marionetas con los hilos enredados. Bravo, aplausos lentos.`,
+          visualCue: `Repetición en cámara lenta de un fallo absurdo de IA o física en ${title}.`,
+          overlayType: "sarcastic-popup",
+          overlayText: "NEWTON PIDE EXPLICACIONES",
+          overlaySubtext: "Física experimental sin licencia",
+          animation: "shake",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Aplausos irónicos y corte seco.",
+        };
+      }
+      if (media.mediaType === "series") {
+        return {
+          narration: `Y cuando crees que por fin entiendes las motivaciones en ${title}, el guion decide improvisar por su cuenta. Personajes que olvidan sus propios juramentos de un episodio al siguiente y planes tácticos dignos de un teatro de marionetas con los hilos enredados. Bravo, aplausos lentos.`,
+          visualCue: `Repetición en cámara lenta de una decisión absurda de personaje en ${title}.`,
+          overlayType: "sarcastic-popup",
+          overlayText: "AMNESIA DE GUIONISTAS",
+          overlaySubtext: "Motivaciones a la carta",
+          animation: "shake",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Aplausos irónicos y corte seco.",
+        };
+      }
+      return {
+        narration: `Y cuando crees que el tercer acto de ${title} va a sorprenderte, saca el manual de clichés del cine comercial: rayo gigante apuntando al cielo, ejército genérico de CGI y coreografías oscuras donde no distingues un puñetazo de un estornudo. Bravo, aplausos lentos.`,
+        visualCue: `Cámara lenta irónica sobre plano saturado de efectos digitales en ${title}.`,
+        overlayType: "sarcastic-popup",
+        overlayText: "RAYO AL CIELO EN EL CLÍMAX",
+        overlaySubtext: "Manual del blockbuster genérico",
+        animation: "shake",
+        sfxCue: sfx,
+        bRollQuery: query,
+        pacingNote: "Aplausos irónicos y corte seco.",
+      };
+    },
   },
   {
-    actIndex: 2, // Act 3: Roster / supporting cast recycling
+    actIndex: 2,
     build: ({ title, sfx, query }) => ({
-      narration: `Fíjate además en cómo ${title} gestiona su elenco y sus encuentros principales: en lugar de darte tres momentos inolvidables y bien afinados, te lanza doce variantes descafeinadas del mismo molde. Cantidad industrial frente a artesanía real, la eterna trampa de las superproducciones sin rumbo.`,
+      narration: `Fíjate además en cómo ${title} gestiona su elenco y sus momentos principales: en lugar de darte tres secuencias inolvidables y bien afinadas, te lanza doce variantes descafeinadas del mismo molde. Cantidad industrial frente a artesanía real, la eterna trampa de las superproducciones sin rumbo.`,
       visualCue: `Contador rápido sumando apariciones clónicas en ${title}.`,
       overlayType: "sarcastic-popup",
       overlayText: "PRODUCCIÓN EN CADENA",
@@ -930,21 +1064,49 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 3, // Act 4: Patches, Day-One fixes & cut content
-    build: ({ title, sfx, query }) => ({
-      narration: `Tampoco olvidemos la costumbre moderna que rodea a ${title}: lanzar el producto a medio hornear y prometer que los arreglos llegarán dentro de seis meses en forma de parche o edición definitiva. Qué maravilla pagar precio completo para hacer de conejillo de indias voluntario.`,
-      visualCue: `Barra de descarga eterna con sello "PARCHE DÍA UNO: 48 GB".`,
-      overlayType: "sarcastic-popup",
-      overlayText: "BETA DE PAGO COMPLETO",
-      overlaySubtext: "Ya lo arreglaremos en otoño",
-      animation: "zoom",
-      sfxCue: sfx,
-      bRollQuery: query,
-      pacingNote: "Indignación afilada contra la industria.",
-    }),
+    actIndex: 3,
+    build: ({ title, media, sfx, query }) => {
+      if (media.mediaType === "videogame") {
+        return {
+          narration: `Tampoco olvidemos la costumbre moderna que rodea a ${title}: lanzar el producto a medio hornear y prometer que los arreglos llegarán dentro de seis meses en forma de parche o edición definitiva. Qué maravilla pagar precio completo para hacer de conejillo de indias voluntario.`,
+          visualCue: `Barra de descarga eterna con sello "PARCHE DÍA UNO: 48 GB".`,
+          overlayType: "sarcastic-popup",
+          overlayText: "BETA DE PAGO COMPLETO",
+          overlaySubtext: "Ya lo arreglaremos en otoño",
+          animation: "zoom",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Indignación afilada contra la industria.",
+        };
+      }
+      if (media.mediaType === "series") {
+        return {
+          narration: `Tampoco olvidemos la costumbre moderna de las plataformas que rodea a ${title}: dejar cinco tramas abiertas sin resolver confiando en futuras temporadas, mientras la espada de la cancelación cuelga del techo. Qué maravilla invertir diez horas para recibir un "continuará" eterno.`,
+          visualCue: `Cartel parpadeante de "RENOVACIÓN PENDIENTE" sobre el cierre de ${title}.`,
+          overlayType: "sarcastic-popup",
+          overlayText: "RULETA DE CANCELACIÓN",
+          overlaySubtext: "Tramas abiertas sin garantía",
+          animation: "zoom",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Indignación afilada contra la industria del streaming.",
+        };
+      }
+      return {
+        narration: `Tampoco olvidemos la costumbre moderna de los estudios que rodea a ${title}: sacrificar el cierre de la historia para meter guiños forzados a secuelas y universos compartidos que nadie pidió. Qué maravilla pagar una entrada para ver un anuncio de dos horas de la siguiente película.`,
+        visualCue: `Cartel irónico de "UNIVERSO COMPARTIDO EN CONSTRUCCIÓN" sobre ${title}.`,
+        overlayType: "sarcastic-popup",
+        overlayText: "CEBO DE SECUELA FORZADO",
+        overlaySubtext: "Anuncio en vez de desenlace",
+        animation: "zoom",
+        sfxCue: sfx,
+        bRollQuery: query,
+        pacingNote: "Indignación afilada contra los estudios de cine.",
+      };
+    },
   },
   {
-    actIndex: 3, // Act 4: Dialogue & clumsy exposition
+    actIndex: 3,
     build: ({ title, sfx, query }) => ({
       narration: `Y los diálogos merecen capítulo aparte en los anales de la comedia involuntaria. En ${title} nadie habla como un ser humano normal; todos sueltan frases grandilocuentes mirando al infinito para explicarte con cucharilla lo que ya estás viendo en pantalla. Sutil como un camión de mudanzas.`,
       visualCue: `Subtítulos gigantes paródicos resaltando una línea pomposa de ${title}.`,
@@ -958,7 +1120,7 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 3, // Act 4: Fanboy defense vs cold reality
+    actIndex: 3,
     build: ({ title, sfx, query }) => ({
       narration: `Siempre aparece en los foros el defensor acérrimo diciendo que ${title} es incomprendido porque exige una sensibilidad superior. Ni de coña, amigo: cuando algo falla de base, ponerle una etiqueta intelectual encima no convierte un bache en una obra de vanguardia.`,
       visualCue: "Viñeta cómica de debate en foro con filtro dramático en blanco y negro.",
@@ -972,7 +1134,7 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 3, // Act 4: Fourth-wall editor meltdown
+    actIndex: 3,
     build: ({ title, sfx, query }) => ({
       narration: `Perdonadme un segundo que tengo que hablar con el montaje: ¿cuántas horas llevamos recortando clips de ${title} para encontrar tres minutos seguidos sin ningún despropósito? Demasiadas, ¿verdad? Pues nada, otro café cargado y seguimos adelante con esta terapia colectiva.`,
       visualCue: `Falso fallo de señal con cartel "PAUSA TÉCNICA DE MONTAJE" y zumbido.`,
@@ -986,21 +1148,49 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 1, // Act 2: Pre-order culture & hype machine
-    build: ({ title, fact, sfx, query }) => ({
-      narration: `Detrás del estruendo inicial de ${title} se esconde una lección que nunca aprendemos: ${fact} Nos basta un avance con música épica para sacar la cartera antes de leer una sola opinión honesta, y luego llegan los lloros el fin de semana del estreno.`,
-      visualCue: `Animación paródica de billetes volando hacia un cartel de "RESERVA YA".`,
-      overlayType: "sarcastic-popup",
-      overlayText: "CULTURA DE LA RESERVA",
-      overlaySubtext: "Nunca aprendemos",
-      animation: "slide",
-      sfxCue: sfx,
-      bRollQuery: query,
-      pacingNote: "Autocrítica divertida al público y al hype.",
-    }),
+    actIndex: 1,
+    build: ({ title, media, fact, sfx, query }) => {
+      if (media.mediaType === "videogame") {
+        return {
+          narration: `Detrás del estruendo inicial de ${title} se esconde una lección que nunca aprendemos: ${fact} Nos basta un avance con música épica para sacar la cartera antes de leer una sola opinión honesta, y luego llegan los lloros el fin de semana del estreno.`,
+          visualCue: `Animación paródica de billetes volando hacia un cartel de "RESERVA YA".`,
+          overlayType: "sarcastic-popup",
+          overlayText: "CULTURA DE LA RESERVA",
+          overlaySubtext: "Nunca aprendemos",
+          animation: "slide",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Autocrítica divertida al público y al hype.",
+        };
+      }
+      if (media.mediaType === "series") {
+        return {
+          narration: `Detrás del estruendo inicial de ${title} se esconde una lección que nunca aprendemos: ${fact} Nos basta un cartel gigante en portada y un tráiler atronador para tragarnos el hype entero, y luego llegan las decepciones a mitad de temporada.`,
+          visualCue: `Banner gigante de tendencias con texto paródico "TOP 1 POR INERCIA".`,
+          overlayType: "sarcastic-popup",
+          overlayText: "HYPE DE ALGORITMO",
+          overlaySubtext: "Top 1 por pura inercia",
+          animation: "slide",
+          sfxCue: sfx,
+          bRollQuery: query,
+          pacingNote: "Autocrítica divertida al público y al hype televisivo.",
+        };
+      }
+      return {
+        narration: `Detrás del estruendo inicial de ${title} se esconde una lección que nunca aprendemos: ${fact} Nos basta un avance que quema los mejores chistes y explosiones para llenar la sala el primer fin de semana, y luego salimos mirando el suelo en silencio.`,
+        visualCue: `Cartel de cine luminoso parpadeando con texto "TRÁILER CON SPOILER TOTAL".`,
+        overlayType: "sarcastic-popup",
+        overlayText: "TRÁILER CON SPOILER TOTAL",
+        overlaySubtext: "Lo mejor duraba dos minutos",
+        animation: "slide",
+        sfxCue: sfx,
+        bRollQuery: query,
+        pacingNote: "Autocrítica divertida al hype de cartelera.",
+      };
+    },
   },
   {
-    actIndex: 2, // Act 3: Sound design & awkward silences
+    actIndex: 2,
     build: ({ title, sfx, query }) => ({
       narration: `Incluso en el ritmo sonoro se notan las costuras de ${title}. Hay momentos con una partitura espectacular y, dos minutos después, un silencio incómodo donde solo escuchas pasos huecos y efectos reciclados de librería gratuita. Un vaivén de presupuesto que te saca del trance.`,
       visualCue: "Ondas de audio paródicas pasando de pico épico a línea plana con grillos.",
@@ -1014,9 +1204,9 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 2, // Act 3: Artificial difficulty / second-act slump
+    actIndex: 2,
     build: ({ title, media, sfx, query }) => ({
-      narration: `El segundo tercio de ${title} sufre además el mal endémico de cualquier ${media.singular} sin tijera en la sala de edición: ideas que daban para veinte minutos brillantes se alargan tres horas a base de repetir la misma trampa con distinta decoración. Ahorradnos el trámite, por favor.`,
+      narration: `El segundo tercio de ${title} sufre además el mal endémico de cualquier ${media.singular} sin tijera en la sala de edición: ideas que daban para veinte minutos brillantes se alargan tres horas a base de repetir la misma fórmula con distinta decoración. Ahorradnos el trámite, por favor.`,
       visualCue: `Calendario pasando hojas rápidamente sobre una secuencia monótona de ${title}.`,
       overlayType: "sarcastic-popup",
       overlayText: "SIN TIJERA EN EDICIÓN",
@@ -1028,7 +1218,7 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 4, // Act 5: Community lore & desperate theories
+    actIndex: 4,
     build: ({ title, sfx, query }) => ({
       narration: `Lo que sí me quita el sombrero es el ingenio de la comunidad de ${title}. Donde los creadores dejaron un agujero del tamaño de un estadio, los fans escribieron ensayos de cuarenta páginas inventando teorías cósmicas para justificarlo. Eso merece sueldo fijo en el departamento de guion.`,
       visualCue: `Pizarra de conspiraciones con hilos rojos conectando detalles absurdos de ${title}.`,
@@ -1042,7 +1232,7 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 4, // Act 5: Second honest concession
+    actIndex: 4,
     build: ({ title, redeeming, sfx, query }) => ({
       narration: `Y para rematar la cuota de justicia histórica antes de dictar sentencia: ${redeeming} Nadie puede negar que, entre tanto tropiezo, ${title} tuvo destellos de valentía que otras producciones más seguras y aburridas ni se atreven a intentar.`,
       visualCue: `Plano limpio y atmosférico destacando lo más rescatable de ${title}.`,
@@ -1056,7 +1246,7 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 3, // Act 4: Aging poorly in ten minutes
+    actIndex: 3,
     build: ({ title, sfx, query }) => ({
       narration: `Lo más cruel del paso del tiempo es cómo han envejecido los trucos baratos de ${title}. Lo que hace unos años pretendía dejarte boquiabierto hoy parece un experimento escolar hecho la noche anterior a la entrega. Y oye, al menos nos sirve de cápsula del tiempo involuntaria.`,
       visualCue: `Filtro retro VHS rápido sobre uno de los momentos peor envejecidos de ${title}.`,
@@ -1070,7 +1260,7 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     }),
   },
   {
-    actIndex: 2, // Act 3: Industry comparison
+    actIndex: 2,
     build: ({ title, sfx, query }) => ({
       narration: `Al final, el mayor enemigo de ${title} no son los críticos gruñones como yo, sino la memoria del público. Cuando sabes que existen obras en la misma estantería que respetan tu inteligencia de principio a fin, conformarse con este caos a medio cocer se vuelve misión imposible.`,
       visualCue: `Barrido comparativo entre estantería de clásicos y portada de ${title}.`,
@@ -1113,8 +1303,6 @@ function compileActsToScriptDocument(
     };
   };
 
-  // Calibrate word target so BOTH effective duration >= targetMinSeconds + 20s
-  // AND total words >= Math.max(style.pacing.minWordCount, MIN_CALIBRATED_WORD_COUNT)
   const targetWithBufferSeconds = Math.max(
     targetMinSeconds + 20,
     style.pacing.minDurationSeconds + 20,
@@ -1125,7 +1313,7 @@ function compileActsToScriptDocument(
     Math.ceil((targetWithBufferSeconds / 60) * effectiveWpm),
   );
 
-  const media = mediaNoun(dossier.mediaType);
+  const media = getMediaProfile(dossier.mediaType);
   const redeemingList = dossier.redeemingQualities ?? [];
   const usedOverlays = new Set<string>(
     workingActs.flatMap((a) => a.scenes.map((s) => normalizeClause(s.overlayText))),
@@ -1154,7 +1342,7 @@ function compileActsToScriptDocument(
 
     const flaw =
       dossier.flaws[(beatIdx + 4) % Math.max(dossier.flaws.length, 1)] ??
-      `Un problema técnico persistente en ${dossier.title}.`;
+      `Un problema de ritmo persistente en ${dossier.title}.`;
     const fact =
       dossier.facts[(beatIdx + 3) % Math.max(dossier.facts.length, 1)] ??
       `${dossier.title} levantó expectativas desproporcionadas desde su anuncio.`;
@@ -1165,7 +1353,7 @@ function compileActsToScriptDocument(
     const query = pickAt(
       dossier.footageQueries,
       beatIdx + 1,
-      `${dossier.title} analysis moment ${beatIdx}`,
+      `${dossier.title} ${dossier.mediaType} analysis moment ${beatIdx}`,
     );
 
     const candidate = beat.build({
@@ -1178,7 +1366,6 @@ function compileActsToScriptDocument(
       query,
     });
 
-    // Strict sentence & overlay deduplication guard
     const candidateSentences = candidate.narration
       .split(/(?<=[.!?])\s+/)
       .map(normalizeClause)
@@ -1199,7 +1386,6 @@ function compileActsToScriptDocument(
 
     const targetAct = workingActs[beat.actIndex];
     if (targetAct) {
-      // Insert before the closing transition scene of the act when possible
       const insertPos = Math.max(targetAct.scenes.length - 1, 1);
       targetAct.scenes.splice(insertPos, 0, {
         ...candidate,
@@ -1289,6 +1475,11 @@ export function buildLlmPrompt(
     )
     .join("\n");
 
+  const mediaCoherenceRule =
+    dossier.mediaType === "videogame"
+      ? "- Usa vocabulario de videojuegos (mecánicas, hitboxes, parches, baremo Soulsborne)."
+      : `- PROHIBIDO mezclar vocabulario de videojuegos (ni 'ser jugada', 'parche día uno', 'DLC', 'hitboxes', 'reembolso', 'Dark Souls', 'no es un bug') porque esta obra es ${dossier.mediaType}. Usa referentes de ${dossier.mediaType === "series" ? "televisión (Breaking Bad, Chernobyl, Juego de Tronos)" : "cine (El Señor de los Anillos, Mad Max, Blade Runner)"}.`;
+
   return [
     `Eres el guionista principal de "Poniendo a Parir" siguiendo el Style DNA de Muzska89 (${style.name}).`,
     `Persona: ${style.voice.persona}`,
@@ -1310,6 +1501,7 @@ export function buildLlmPrompt(
     `Genera un ScriptDocument JSON estricto para "${dossier.title}" (${dossier.mediaType}).`,
     "Requisitos técnicos y de calidad:",
     `- Duración mínima real tras eliminar pausas: ${minSeconds}s (>= ${minWords} palabras a ~${effectiveWpm} WPM efectivos).`,
+    mediaCoherenceRule,
     "- CERO frases repetidas verbatim y CERO copy-paste enciclopédico de Wikipedia.",
     `- PROHIBIDO usar clichés de IA o intros de Wikipedia: ${style.voice.forbiddenCliches.join(", ")}.`,
     "- Acto 5 debe incluir una concesión honesta basada en dossier.redeemingQualities.",

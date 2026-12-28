@@ -127,4 +127,76 @@ describe("MuzskaScriptwriter", () => {
     expect(script.totalEstimatedSeconds).toBeGreaterThanOrEqual(MIN_PRODUCTION_DURATION_SECONDS);
     expect(script.acts.length).toBe(6);
   });
+
+  test("generates series and movie scripts with ZERO videogame vocabulary leakage and natural title-card subtitles (FAC2-3)", async () => {
+    const forbiddenGameLeaks = [
+      "ser jugada",
+      "parche día uno",
+      "beta de pago",
+      "ediciones coleccionista",
+      "reembolso",
+      "ventana de devolución",
+      "no es un bug",
+      "dark souls",
+      "seis clics",
+      "control de calidad",
+      "humo aaa",
+    ];
+
+    const seriesDossier = buildOfflineResearchDossier("The Witcher", "series");
+    const seriesScript = await generateScript(seriesDossier, DEFAULT_MUZSKA_STYLE_DNA, {
+      jobId: "test-series-witcher",
+      forceDeterministic: true,
+    });
+    const seriesText = seriesScript.acts
+      .flatMap((a) =>
+        a.scenes.map(
+          (s) =>
+            `${s.narration} ${s.visualCue} ${s.hyperFrameOverlay.text} ${s.hyperFrameOverlay.subtext ?? ""}`,
+        ),
+      )
+      .join(" ")
+      .toLowerCase();
+
+    for (const leak of forbiddenGameLeaks) {
+      expect(seriesText).not.toContain(leak);
+    }
+    expect(seriesScript.acts[0]?.scenes[1]?.hyperFrameOverlay.subtext).toBe(
+      "Autopsia televisiva sin anestesia",
+    );
+    const seriesEval = evaluateScript(seriesScript, {
+      runId: "eval-series-witcher",
+      modelVersion: "v1",
+      styleDna: DEFAULT_MUZSKA_STYLE_DNA,
+    });
+    expect(seriesEval.passedHardGates).toBe(true);
+
+    const movieDossier = buildOfflineResearchDossier("Morbius", "movie");
+    const movieScript = await generateScript(movieDossier, DEFAULT_MUZSKA_STYLE_DNA, {
+      jobId: "test-movie-morbius",
+      forceDeterministic: true,
+    });
+    const movieText = movieScript.acts
+      .flatMap((a) =>
+        a.scenes.map(
+          (s) =>
+            `${s.narration} ${s.visualCue} ${s.hyperFrameOverlay.text} ${s.hyperFrameOverlay.subtext ?? ""}`,
+        ),
+      )
+      .join(" ")
+      .toLowerCase();
+
+    for (const leak of forbiddenGameLeaks) {
+      expect(movieText).not.toContain(leak);
+    }
+    expect(movieScript.acts[0]?.scenes[1]?.hyperFrameOverlay.subtext).toBe(
+      "Autopsia cinematográfica sin anestesia",
+    );
+    const movieEval = evaluateScript(movieScript, {
+      runId: "eval-movie-morbius",
+      modelVersion: "v1",
+      styleDna: DEFAULT_MUZSKA_STYLE_DNA,
+    });
+    expect(movieEval.passedHardGates).toBe(true);
+  });
 });

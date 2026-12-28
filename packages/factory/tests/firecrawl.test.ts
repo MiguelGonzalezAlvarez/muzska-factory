@@ -4,6 +4,7 @@ import {
   type FetchLike,
   FirecrawlResearchAdapter,
   buildOfflineResearchDossier,
+  isDisambiguationText,
   isEncyclopedicLead,
   researchTopic,
 } from "../src/adapters/firecrawl.ts";
@@ -116,5 +117,83 @@ describe("FirecrawlResearchAdapter", () => {
     expect(movieMock.mediaType).toBe("movie");
     expect(movieMock.flaws.length).toBeGreaterThan(0);
     expect(movieMock.redeemingQualities.length).toBeGreaterThan(0);
+  });
+
+  test("skips Wikipedia disambiguation pages and resolves media-qualified series article (FAC2-1)", async () => {
+    const requestedUrls: string[] = [];
+    const wikiFetch: FetchLike = async (input) => {
+      const url = String(input);
+      requestedUrls.push(decodeURIComponent(url));
+
+      if (url.includes("serie%20de%20televisi") || url.includes("serie+de+televisi")) {
+        return new Response(
+          JSON.stringify({
+            query: {
+              pages: {
+                "999": {
+                  pageid: 999,
+                  title: "The Witcher (serie de televisión)",
+                  extract: [
+                    "The Witcher es una serie de televisión estadounidense de fantasía oscura.",
+                    "",
+                    "== Recepción ==",
+                    "Varios críticos señalaron problemas con las líneas temporales confusas y el ritmo irregular de la primera temporada.",
+                    "Por otro lado, la interpretación de Henry Cavill y la fotografía atmosférica recibieron elogios de la audiencia.",
+                  ].join("\n"),
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      // Bare title returns a disambiguation page
+      return new Response(
+        JSON.stringify({
+          query: {
+            pages: {
+              "100": {
+                pageid: 100,
+                title: "The Witcher",
+                pageprops: { disambiguation: "" },
+                extract:
+                  "The Witcher puede hacer referencia a uno de los siguientes artículos: la saga de novelas, la serie de videojuegos o la serie de televisión.",
+              },
+            },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const dossier = await researchTopic("The Witcher", "series", { fetchImpl: wikiFetch });
+    expect(dossier.sourceEngine).toBe("wikipedia-fallback");
+    expect(isDisambiguationText(dossier.summary)).toBe(false);
+    expect(dossier.summary.toLowerCase()).not.toContain("puede hacer referencia a");
+    for (const fact of dossier.facts) {
+      expect(isDisambiguationText(fact)).toBe(false);
+    }
+    expect(dossier.flaws.some((f) => f.includes("líneas temporales"))).toBe(true);
+    expect(dossier.redeemingQualities.some((r) => r.includes("Henry Cavill"))).toBe(true);
+    expect(requestedUrls[0]).toContain("The Witcher (serie de televisión)");
+  });
+
+  test("qualifies all footage queries by mediaType and keeps videogame memes out of series/movie (FAC2-2)", () => {
+    const seriesDossier = buildOfflineResearchDossier("The Witcher", "series");
+    for (const q of seriesDossier.footageQueries) {
+      expect(/(tv series|series|show)/i.test(q)).toBe(true);
+    }
+    const seriesMemesJoined = seriesDossier.memes.join(" ").toLowerCase();
+    expect(seriesMemesJoined).not.toContain("no es un bug");
+    expect(seriesMemesJoined).not.toContain("control de calidad");
+
+    const movieDossier = buildOfflineResearchDossier("Morbius", "movie");
+    for (const q of movieDossier.footageQueries) {
+      expect(/(movie|film)/i.test(q)).toBe(true);
+    }
+    const movieMemesJoined = movieDossier.memes.join(" ").toLowerCase();
+    expect(movieMemesJoined).not.toContain("no es un bug");
+    expect(movieMemesJoined).not.toContain("control de calidad");
   });
 });

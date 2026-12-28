@@ -26,17 +26,23 @@ interface FirecrawlSearchResponse {
   data?: FirecrawlSearchItem[];
 }
 
+interface MediaWikiPage {
+  pageid?: number;
+  title?: string;
+  extract?: string;
+  missing?: string;
+  pageprops?: {
+    disambiguation?: string;
+  };
+}
+
 interface MediaWikiQueryResponse {
   query?: {
-    pages?: Record<
-      string,
-      {
-        pageid?: number;
-        title?: string;
-        extract?: string;
-        missing?: string;
-      }
-    >;
+    pages?: Record<string, MediaWikiPage>;
+    search?: Array<{
+      title?: string;
+      snippet?: string;
+    }>;
   };
 }
 
@@ -44,17 +50,17 @@ const MEDIA_TYPE_LABELS: Record<MediaType, { noun: string; plural: string; query
   videogame: {
     noun: "videojuego",
     plural: "videojuegos",
-    queryHint: "gameplay boss fight bugs review",
+    queryHint: "videogame gameplay boss fight bugs review",
   },
   series: {
     noun: "serie",
     plural: "series",
-    queryHint: "trailer scene breakdown plot hole",
+    queryHint: "TV series trailer scene breakdown",
   },
   movie: {
     noun: "película",
     plural: "películas",
-    queryHint: "trailer scene cgi critique",
+    queryHint: "movie film scene breakdown",
   },
 };
 
@@ -72,6 +78,14 @@ const ENCYCLOPEDIC_LEAD_PATTERNS = [
   /\bpublished by\b/i,
 ];
 
+const DISAMBIGUATION_PATTERNS = [
+  /\bpuede hacer referencia a\b/i,
+  /\bmay refer to\b/i,
+  /\buno de los siguientes artículos\b/i,
+  /\bdesambiguación\b/i,
+  /\brefers to:/i,
+];
+
 const CRITICISM_KEYWORDS =
   /(crítica|critic|flaw|problem|fallo|bug|glitch|downgrade|polémic|controvers|mixt|mixed|repetit|irregul|recicl|pacing|ritmo|cámara|camera|hitbox|relleno|filler|decepcion|disappoint|quej|complain|worst|peor|weak|débil)/i;
 
@@ -82,52 +96,55 @@ export function isEncyclopedicLead(sentence: string): boolean {
   return ENCYCLOPEDIC_LEAD_PATTERNS.some((pattern) => pattern.test(sentence));
 }
 
+export function isDisambiguationText(text: string): boolean {
+  return DISAMBIGUATION_PATTERNS.some((pattern) => pattern.test(text));
+}
+
 export function sanitizeEncyclopedicText(text: string, fallback: string): string {
   const cleaned = text
     .replace(/\s+/g, " ")
     .replace(/\[[^\]]*\]/g, "")
     .trim();
-  if (!cleaned || isEncyclopedicLead(cleaned)) {
+  if (!cleaned || isEncyclopedicLead(cleaned) || isDisambiguationText(cleaned)) {
     return fallback;
   }
   return cleaned;
 }
 
 function buildDefaultFootageQueries(title: string, mediaType: MediaType): string[] {
-  const hint = MEDIA_TYPE_LABELS[mediaType].queryHint;
   if (mediaType === "videogame") {
     return [
-      `${title} official trailer E3 hype`,
-      `${title} gameplay combat glitches funny moments`,
-      `${title} boss fight hitbox fail`,
-      `${title} cutscene cringe dialogue`,
-      `${title} graphics comparison downgrade`,
-      `${title} level design exploration showcase`,
-      `${title} soundtrack ost atmosphere`,
-      `${title} ending credits review ${hint}`,
+      `${title} videogame official trailer E3 hype`,
+      `${title} videogame gameplay combat glitches funny moments`,
+      `${title} videogame boss fight hitbox fail gameplay`,
+      `${title} videogame cutscene cringe dialogue gameplay`,
+      `${title} videogame graphics comparison downgrade gameplay`,
+      `${title} videogame level design exploration gameplay`,
+      `${title} videogame soundtrack ost atmosphere gameplay`,
+      `${title} videogame ending credits review gameplay`,
     ];
   }
   if (mediaType === "series") {
     return [
-      `${title} official trailer season 1`,
-      `${title} worst scene dialogue compilation`,
-      `${title} plot holes explained`,
-      `${title} finale reaction breakdown`,
-      `${title} cgi budget moments`,
-      `${title} best cinematography moments`,
-      `${title} soundtrack theme showcase`,
-      `${title} cast interview hype ${hint}`,
+      `${title} TV series official trailer Netflix show`,
+      `${title} TV series worst scene dialogue compilation show`,
+      `${title} TV series plot holes explained show`,
+      `${title} TV series finale reaction breakdown show`,
+      `${title} TV series cgi budget moments show`,
+      `${title} TV series cinematography scenes show`,
+      `${title} TV series soundtrack theme show`,
+      `${title} TV series cast interview behind the scenes show`,
     ];
   }
   return [
-    `${title} official trailer hype`,
-    `${title} bad cgi moments`,
-    `${title} plot holes scene breakdown`,
-    `${title} villain monologue scene`,
-    `${title} climax action sequence`,
-    `${title} best cinematography scenes`,
-    `${title} soundtrack score theme`,
-    `${title} ending scene review ${hint}`,
+    `${title} movie official trailer film hype`,
+    `${title} movie bad cgi moments film`,
+    `${title} movie plot holes scene breakdown film`,
+    `${title} movie villain monologue scene film`,
+    `${title} movie climax action sequence film`,
+    `${title} movie best cinematography scenes film`,
+    `${title} movie soundtrack score theme film`,
+    `${title} movie ending scene review film`,
   ];
 }
 
@@ -204,17 +221,31 @@ export function buildOfflineResearchDossier(title: string, mediaType: MediaType)
     ],
   };
 
+  const memesByType: Record<MediaType, string[]> = {
+    videogame: [
+      `"Esto en el tráiler se veía distinto" — clásico instantáneo de la comunidad de ${title}.`,
+      '"No es un bug, es una mecánica avanzada de inmersión".',
+      '"Confía en el proceso, a partir de la hora catorce mejora (spoiler: no)".',
+      `"El verdadero enemigo final de ${title} era el departamento de control de calidad".`,
+    ],
+    series: [
+      `"En el tráiler de la primera temporada esto pintaba a clásico histórico" — lema oficial del fandom de ${title}.`,
+      '"No es un agujero de guion, es narrativa no lineal incomprendida".',
+      '"Aguanta hasta el episodio siete que ahí la temporada arranca (spoiler: no arranca)".',
+      `"El verdadero villano de ${title} era la sala de guionistas peleándose por la escaleta".`,
+    ],
+    movie: [
+      `"Los tres únicos planos buenos de ${title} ya salían enteros en el tráiler de dos minutos".`,
+      '"No es un fallo de montaje, es ritmo frenético de autor".',
+      '"Quédate hasta la escena poscréditos que ahí sí pasa algo (spoiler: tampoco)".',
+      `"El verdadero antagonista de ${title} era el comité de ejecutivos recortando el guion".`,
+    ],
+  };
+
   const controversies = [
     `Choque frontal entre las promesas de presentación de ${title} y el acabado real que recibió el público el día uno.`,
     `Debate eterno en foros y redes sobre si ${title} es una joya incomprendida o un experimento a medio cocer.`,
     "Contraste bochornoso entre las notas infladas de parte de la prensa especializada y la reacción real de la comunidad.",
-  ];
-
-  const memes = [
-    `"Esto en el tráiler se veía distinto" — clásico instantáneo de la comunidad de ${title}.`,
-    '"No es un bug, es una mecánica avanzada de inmersión".',
-    '"Confía en el proceso, a partir de la hora catorce mejora (spoiler: no)".',
-    `"El verdadero enemigo final de ${title} era el departamento de control de calidad".`,
   ];
 
   return ResearchDossierSchema.parse({
@@ -226,7 +257,7 @@ export function buildOfflineResearchDossier(title: string, mediaType: MediaType)
     facts: factsByType[mediaType],
     flaws: flawsByType[mediaType],
     controversies,
-    memes,
+    memes: memesByType[mediaType],
     redeemingQualities: redeemingByType[mediaType],
     footageQueries: buildDefaultFootageQueries(title, mediaType),
     sources: [
@@ -265,7 +296,10 @@ function extractSentences(text: string, maxCount: number): string[] {
     .replace(/\[[^\]]*\]/g, "")
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 28 && s.length <= 260 && !isEncyclopedicLead(s))
+    .filter(
+      (s) =>
+        s.length >= 28 && s.length <= 260 && !isEncyclopedicLead(s) && !isDisambiguationText(s),
+    )
     .slice(0, maxCount);
 }
 
@@ -323,6 +357,42 @@ function dedupeStrings(items: string[], maxCount: number): string[] {
     if (result.length >= maxCount) break;
   }
   return result;
+}
+
+function getWikipediaCandidateTitles(
+  title: string,
+  mediaType: MediaType,
+  lang: "es" | "en",
+): string[] {
+  const clean = title.trim();
+  if (lang === "es") {
+    if (mediaType === "series") {
+      return [`${clean} (serie de televisión)`, `${clean} (serie)`, clean];
+    }
+    if (mediaType === "movie") {
+      return [`${clean} (película)`, clean];
+    }
+    return [`${clean} (videojuego)`, clean];
+  }
+
+  if (mediaType === "series") {
+    return [`${clean} (TV series)`, clean];
+  }
+  if (mediaType === "movie") {
+    return [`${clean} (film)`, clean];
+  }
+  return [`${clean} (video game)`, clean];
+}
+
+function getWikipediaSearchQualifier(mediaType: MediaType, lang: "es" | "en"): string {
+  if (lang === "es") {
+    if (mediaType === "series") return "serie de televisión";
+    if (mediaType === "movie") return "película";
+    return "videojuego";
+  }
+  if (mediaType === "series") return "TV series";
+  if (mediaType === "movie") return "film";
+  return "video game";
 }
 
 export class FirecrawlResearchAdapter {
@@ -447,50 +517,130 @@ export class FirecrawlResearchAdapter {
     }
   }
 
+  private async fetchWikipediaPage(
+    apiBase: string,
+    pageTitle: string,
+  ): Promise<MediaWikiPage | null> {
+    const url = `${apiBase}?action=query&prop=extracts|pageprops&ppprop=disambiguation&explaintext=1&redirects=1&format=json&titles=${encodeURIComponent(pageTitle)}`;
+    const response = await fetchWithTimeout(
+      this.fetchImpl,
+      url,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "User-Agent":
+            "muzska-factory/1.0 (+https://github.com/MiguelGonzalezAlvarez/muzska-factory)",
+        },
+      },
+      this.timeoutMs,
+    );
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const data = (await response.json()) as MediaWikiQueryResponse;
+    const pages = data.query?.pages ? Object.values(data.query.pages) : [];
+    const page = pages.find((p) => p.extract && p.extract.trim().length >= 80 && !p.missing);
+    if (!page?.extract) {
+      return null;
+    }
+
+    // Reject disambiguation pages via pageprops OR text heuristic
+    if (
+      page.pageprops?.disambiguation !== undefined ||
+      isDisambiguationText(page.extract.slice(0, 600))
+    ) {
+      return null;
+    }
+
+    return page;
+  }
+
+  private async searchWikipediaTitle(
+    apiBase: string,
+    title: string,
+    mediaType: MediaType,
+    lang: "es" | "en",
+  ): Promise<string | null> {
+    const qualifier = getWikipediaSearchQualifier(mediaType, lang);
+    const url = `${apiBase}?action=query&list=search&srlimit=3&format=json&srsearch=${encodeURIComponent(`${title} ${qualifier}`)}`;
+    const response = await fetchWithTimeout(
+      this.fetchImpl,
+      url,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "User-Agent":
+            "muzska-factory/1.0 (+https://github.com/MiguelGonzalezAlvarez/muzska-factory)",
+        },
+      },
+      this.timeoutMs,
+    );
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const data = (await response.json()) as MediaWikiQueryResponse;
+    const hits = data.query?.search ?? [];
+    for (const hit of hits) {
+      if (!hit.title) continue;
+      if (isDisambiguationText(hit.title) || isDisambiguationText(hit.snippet ?? "")) {
+        continue;
+      }
+      return hit.title;
+    }
+    return null;
+  }
+
   private async tryWikipedia(title: string, mediaType: MediaType): Promise<ResearchDossier | null> {
-    const encoded = encodeURIComponent(title.trim());
-    const endpoints = [
+    const languages: Array<{ lang: "es" | "en"; apiBase: string; pageBase: string }> = [
       {
         lang: "es",
-        apiUrl: `https://es.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&titles=${encoded}`,
+        apiBase: "https://es.wikipedia.org/w/api.php",
         pageBase: "https://es.wikipedia.org/wiki/",
       },
       {
         lang: "en",
-        apiUrl: `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&titles=${encoded}`,
+        apiBase: "https://en.wikipedia.org/w/api.php",
         pageBase: "https://en.wikipedia.org/wiki/",
       },
     ];
 
-    for (const ep of endpoints) {
+    for (const ep of languages) {
       try {
-        const response = await fetchWithTimeout(
-          this.fetchImpl,
-          ep.apiUrl,
-          {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-              "User-Agent":
-                "muzska-factory/1.0 (+https://github.com/MiguelGonzalezAlvarez/muzska-factory)",
-            },
-          },
-          this.timeoutMs,
-        );
+        let resolvedPage: MediaWikiPage | null = null;
+        const candidates = getWikipediaCandidateTitles(title, mediaType, ep.lang);
 
-        if (!response.ok) {
-          continue;
+        for (const candidate of candidates) {
+          resolvedPage = await this.fetchWikipediaPage(ep.apiBase, candidate);
+          if (resolvedPage) {
+            break;
+          }
         }
 
-        const data = (await response.json()) as MediaWikiQueryResponse;
-        const pages = data.query?.pages ? Object.values(data.query.pages) : [];
-        const page = pages.find((p) => p.extract && p.extract.trim().length >= 80 && !p.missing);
-        if (!page?.extract) {
+        // Fall back to MediaWiki list=search if direct titles missed or hit disambiguation
+        if (!resolvedPage) {
+          const searchTitle = await this.searchWikipediaTitle(
+            ep.apiBase,
+            title,
+            mediaType,
+            ep.lang,
+          );
+          if (searchTitle) {
+            resolvedPage = await this.fetchWikipediaPage(ep.apiBase, searchTitle);
+          }
+        }
+
+        if (!resolvedPage?.extract) {
           continue;
         }
 
         const baseline = buildOfflineResearchDossier(title, mediaType);
-        const sections = parseWikipediaSections(page.extract);
+        const sections = parseWikipediaSections(resolvedPage.extract);
 
         const devFacts = extractSentences(sections.development, 3);
         const gameplayFacts = extractSentences(sections.gameplayOrPlot, 3);
@@ -519,7 +669,7 @@ export class FirecrawlResearchAdapter {
           leadSafeFacts[0] ?? devFacts[0] ?? "",
           baseline.summary,
         );
-        const pageSlug = encodeURIComponent((page.title ?? title).replace(/\s+/g, "_"));
+        const pageSlug = encodeURIComponent((resolvedPage.title ?? title).replace(/\s+/g, "_"));
 
         return ResearchDossierSchema.parse({
           ...baseline,
@@ -531,7 +681,7 @@ export class FirecrawlResearchAdapter {
           redeemingQualities,
           sources: [
             {
-              title: `${page.title ?? title} — Wikipedia (${ep.lang})`,
+              title: `${resolvedPage.title ?? title} — Wikipedia (${ep.lang})`,
               url: `${ep.pageBase}${pageSlug}`,
               snippet: safeSummary.slice(0, 220),
             },
