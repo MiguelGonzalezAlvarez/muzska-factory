@@ -166,8 +166,16 @@ class VideoRenderer:
         if not queries:
             return []
 
-        cache_dir = self.broll_cache_dir or (work_dir / "broll_cache")
-        ingestor = MediaIngestor(cache_dir, rate_limit_seconds=0.4)
+        cache_dir = self.broll_cache_dir
+        if cache_dir is None:
+            env_cache = os.environ.get("MUZSKA_BROLL_CACHE_DIR")
+            cache_dir = (
+                Path(env_cache).expanduser()
+                if env_cache
+                else Path.home() / ".cache" / "muzska-factory" / "broll"
+            )
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        ingestor = MediaIngestor(cache_dir, rate_limit_seconds=0.2)
         return ingestor.search_broll_batch(queries, max_unique_queries=5, per_query_timeout=40)
 
     def _render_single_scene(
@@ -626,6 +634,8 @@ class VideoRenderer:
                     "yuv420p",
                     "-c:a",
                     "aac",
+                    "-ar",
+                    "48000",
                     "-b:a",
                     "192k",
                     "-movflags",
@@ -647,6 +657,8 @@ class VideoRenderer:
                     "copy",
                     "-c:a",
                     "aac",
+                    "-ar",
+                    "48000",
                     "-b:a",
                     "192k",
                     "-movflags",

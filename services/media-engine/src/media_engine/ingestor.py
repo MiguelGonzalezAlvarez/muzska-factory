@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -152,6 +153,7 @@ class MediaIngestor:
         max_results: int = 1,
         max_duration_seconds: int = 300,
         timeout_seconds: int = 60,
+        download_section: str | None = "*00:00-00:45",
     ) -> list[IngestedAsset]:
         """Search and download gameplay/trailer B-roll clips via `ytsearchN:<query>`."""
         clean_query = query.strip()
@@ -161,26 +163,44 @@ class MediaIngestor:
         search_target = f"ytsearch{count}:{clean_query}"
         self._throttle()
         out_tmpl = self._safe_output_template(f"broll_{clean_query}")
-        cmd = [
-            self.yt_dlp_bin,
-            *self._cookie_args(),
-            "--no-playlist",
-            "--restrict-filenames",
-            "--limit-rate",
-            self.max_download_rate,
-            "--match-filter",
-            f"duration <= {max_duration_seconds}",
-            "-f",
-            "mp4[height<=1080]/best[height<=1080]/best",
-            "--print-json",
-            "-o",
-            out_tmpl,
-            "--",
-            search_target,
-        ]
+
+        def _build_cmd(section: str | None) -> list[str]:
+            cmd = [
+                self.yt_dlp_bin,
+                *self._cookie_args(),
+                "--no-playlist",
+                "--restrict-filenames",
+                "--limit-rate",
+                self.max_download_rate,
+                "--match-filter",
+                f"duration <= {max_duration_seconds}",
+                "-f",
+                "mp4[height<=1080]/best[height<=1080]/best",
+                "--print-json",
+                "-o",
+                out_tmpl,
+            ]
+            if section:
+                cmd.extend(["--download-sections", section])
+            cmd.extend(["--", search_target])
+            return cmd
+
         result = subprocess.run(
-            cmd, capture_output=True, text=True, check=False, timeout=timeout_seconds
+            _build_cmd(download_section),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_seconds,
         )
+        if result.returncode != 0 and download_section:
+            # Retry without --download-sections if the format/extractor rejects ranged download.
+            result = subprocess.run(
+                _build_cmd(None),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout_seconds,
+            )
         if result.returncode != 0:
             raise RuntimeError(f"yt-dlp B-roll search failed: {result.stderr.strip()}")
 
@@ -198,8 +218,9 @@ class MediaIngestor:
         *,
         max_unique_queries: int = 5,
         per_query_timeout: int = 45,
+        max_workers: int = 3,
     ) -> list[Path]:
-        """Deduplicate queries, reuse cached local clips, and download missing B-roll safely."""
+        """Deduplicate queries, reuse cached clips, and download missing B-roll in parallel."""
         unique_queries: list[str] = []
         seen: set[str] = set()
         for q in queries:
@@ -210,13 +231,11 @@ class MediaIngestor:
             if len(unique_queries) >= max_unique_queries:
                 break
 
-        collected: list[Path] = []
-        for query in unique_queries:
+        def _fetch_one(query: str) -> list[Path]:
             prefix = sanitize_filename(f"broll_{query}")
             cached = sorted(self.output_dir.glob(f"{prefix}_*.mp4"))
             if cached:
-                collected.append(cached[0].resolve())
-                continue
+                return [cached[0].resolve()]
             try:
                 assets = self.search_broll(
                     query,
@@ -224,11 +243,23 @@ class MediaIngestor:
                     max_duration_seconds=240,
                     timeout_seconds=per_query_timeout,
                 )
-                for asset in assets:
-                    if asset.local_path.exists():
-                        collected.append(asset.local_path)
+                return [a.local_path for a in assets if a.local_path.exists()]
             except Exception:
-                continue
+                return []
+
+        if not unique_queries:
+            return []
+
+        workers = max(1, min(max_workers, len(unique_queries)))
+        if workers == 1:
+            results = [_fetch_one(q) for q in unique_queries]
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(_fetch_one, unique_queries))
+
+        collected: list[Path] = []
+        for paths in results:
+            collected.extend(paths)
         return collected
 
     def _parse_download_output(self, source_query: str, raw_json: str) -> IngestedAsset:

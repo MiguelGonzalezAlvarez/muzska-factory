@@ -234,16 +234,23 @@ class HyperFramesGenerator:
             radius=int(20 * scale),
             fill=(0, 0, 0, 185),
         )
+        radius = int(20 * scale)
+        border_w = max(5, int(10 * scale))
         draw.rounded_rectangle(
             [pad_x, pad_y, w - pad_x, h - pad_y],
-            radius=int(20 * scale),
-            fill=(16, 12, 20, 238),
+            radius=radius,
+            fill=(16, 12, 20, 218),
             outline=accent,
-            width=max(5, int(10 * scale)),
+            width=border_w,
         )
-        # Diagonal top accent stripe
-        draw.rectangle(
-            [pad_x, pad_y, w - pad_x, pad_y + int(18 * scale)], fill=(255, 209, 102, 255)
+        # Inset top gold accent bar cleanly inside the rounded border (zero square corner bleed).
+        stripe_inset = radius + border_w
+        stripe_y1 = pad_y + border_w + int(6 * scale)
+        stripe_y2 = stripe_y1 + int(12 * scale)
+        draw.rounded_rectangle(
+            [pad_x + stripe_inset, stripe_y1, w - pad_x - stripe_inset, stripe_y2],
+            radius=max(3, int(6 * scale)),
+            fill=(255, 209, 102, 255),
         )
 
         badge_text = (spec.badge or "PONIENDO A PARIR").upper()

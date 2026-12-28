@@ -161,10 +161,12 @@ def test_med2_broll_batch_dedup_cache_and_animated_backdrop(tmp_path: Path) -> N
             ["dark souls 2 majula", "Dark Souls 2   Majula", "missing clip query"],
             max_unique_queries=5,
         )
-    # Cached clip returned without calling yt-dlp for it; missing clip attempted once with cookies.
+    # Cached clip returned without calling yt-dlp; missing clip attempted (with section fallback).
     assert found == [cached_file.resolve()]
-    assert mock_run.call_count == 1
-    assert "--cookies" in mock_run.call_args.args[0]
+    assert mock_run.call_count == 2
+    for call in mock_run.call_args_list:
+        assert "--cookies" in call.args[0]
+        assert "ytsearch1:missing clip query" in call.args[0]
 
     # Backdrop still must be rich and non-black (mean brightness > 15).
     still = _render_backdrop_still(
