@@ -1,33 +1,40 @@
 """FFmpeg final compositor & exporter for the Muzska89 Media Engine.
 
-Assembles:
-1. Per-scene TTS voiceover (auto-edited to tighten dead pauses)
-2. video-use matched B-roll clips (or stylized arcade backdrops)
-3. HyperFrames transparent PNG overlays with zoom/shake keyframes
-4. Optional background music with FFmpeg `sidechaincompress` ducking
-5. WhisperX `.ass` / `.srt` karaoke captions (burned-in or soft subtitle track)
-6. H.264 + AAC 1080p/4K MP4 export with ffprobe duration & volumedetect loudness verification
+Assembles in parallel per-scene workers (`ThreadPoolExecutor`):
+1. Act-varied TTS voiceover + `auto-editor` / FFmpeg pause removal
+2. Procedural SFX stinger mixing (`sfxCue`)
+3. `yt-dlp` cached B-roll ingestion (non-smoke) + `video-use` scene cutting / animated backdrops
+4. HyperFrames transparent PNG overlays with real zoom/punch/shake/slide keyframes
+5. Procedural or custom background music with FFmpeg `sidechaincompress` ducking
+6. WhisperX / TTS-timing `.ass` / `.srt` non-overlapping karaoke captions
+7. FFmpeg `loudnorm` mastering (`-14 LUFS`) + H.264/AAC 1080p/4K MP4 export & verification
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 from media_engine.captions import CaptionGenerator
 from media_engine.clip_editor import ClipEditor
-from media_engine.hyperframes import HyperFramesGenerator, build_keyframe_overlay_expr
+from media_engine.hyperframes import HyperFramesGenerator, build_overlay_filter_complex
+from media_engine.ingestor import MediaIngestor
 from media_engine.models import (
     MediaPipelineManifest,
     RenderReport,
+    SceneSpec,
     WordTimestamp,
 )
 from media_engine.pause_remover import PauseRemover
-from media_engine.tts import VoiceoverSynthesizer, probe_audio_duration
+from media_engine.sfx import generate_background_music, synthesize_sfx_cue
+from media_engine.tts import VoiceoverSynthesizer, apply_act_prosody, probe_audio_duration
 
 MEAN_VOL_RE = re.compile(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
 MAX_VOL_RE = re.compile(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
@@ -85,6 +92,17 @@ def measure_audio_loudness(
     return (mean_db, max_db)
 
 
+@dataclass(frozen=True)
+class _RenderedScene:
+    index: int
+    video_path: Path
+    audio_path: Path
+    duration_seconds: float
+    word_timings: list[WordTimestamp]
+    tts_backend: str
+    pause_backend: str
+
+
 class VideoRenderer:
     """End-to-end FFmpeg video compositor for a `MediaPipelineManifest`."""
 
@@ -94,12 +112,18 @@ class VideoRenderer:
         ffmpeg_bin: str | None = None,
         offline_tts: bool = False,
         footage_pool: list[Path] | None = None,
+        max_workers: int = 4,
+        fetch_broll: bool = True,
+        broll_cache_dir: Path | None = None,
     ) -> None:
         self.ffmpeg_bin = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
         self.tts = VoiceoverSynthesizer(offline_only=offline_tts)
         self.pause_remover = PauseRemover(ffmpeg_bin=self.ffmpeg_bin)
         self.captions = CaptionGenerator()
-        self.footage_pool = footage_pool or []
+        self.footage_pool = list(footage_pool or [])
+        self.max_workers = max(1, min(max_workers, os.cpu_count() or 4))
+        self.fetch_broll = fetch_broll
+        self.broll_cache_dir = broll_cache_dir
 
     def render(
         self,
@@ -126,6 +150,126 @@ class VideoRenderer:
                 manifest, output_path, Path(tmp), smoke=smoke, warnings=warnings
             )
 
+    def _resolve_broll_pool(
+        self,
+        scenes: list[SceneSpec],
+        work_dir: Path,
+        *,
+        smoke: bool,
+    ) -> list[Path]:
+        if self.footage_pool:
+            return [p for p in self.footage_pool if p.exists()]
+        if smoke or not self.fetch_broll:
+            return []
+
+        queries = [s.b_roll_query for s in scenes if s.b_roll_query.strip()]
+        if not queries:
+            return []
+
+        cache_dir = self.broll_cache_dir or (work_dir / "broll_cache")
+        ingestor = MediaIngestor(cache_dir, rate_limit_seconds=0.4)
+        return ingestor.search_broll_batch(queries, max_unique_queries=5, per_query_timeout=40)
+
+    def _render_single_scene(
+        self,
+        idx: int,
+        scene: SceneSpec,
+        manifest: MediaPipelineManifest,
+        work_dir: Path,
+        clip_editor: ClipEditor,
+        hyperframes: HyperFramesGenerator,
+        *,
+        smoke: bool,
+    ) -> _RenderedScene:
+        raw_wav = work_dir / f"vo_raw_{idx:03d}_{scene.scene_id}.wav"
+        target_dur = min(scene.estimated_seconds, 2.0) if smoke else None
+        vo_cfg = apply_act_prosody(manifest.voiceover, scene.act_number)
+        if smoke:
+            vo_cfg = vo_cfg.model_copy(update={"provider": "offline"})
+
+        synth = self.tts.synthesize(
+            scene.narration,
+            raw_wav,
+            vo_cfg,
+            target_duration=target_dur,
+        )
+        tts_backend = synth.backend
+
+        final_wav = raw_wav
+        scene_dur = synth.duration_seconds
+        pause_backend = "disabled"
+        should_remove_pauses = manifest.audio_mix.remove_pauses and manifest.voiceover.remove_pauses
+        if should_remove_pauses:
+            tight_wav = work_dir / f"vo_tight_{idx:03d}_{scene.scene_id}.wav"
+            pause_margin = min(
+                manifest.audio_mix.pause_margin_seconds,
+                manifest.voiceover.max_pause_ms / 1000.0,
+            )
+            pause_res = self.pause_remover.tighten(
+                raw_wav,
+                tight_wav,
+                margin_seconds=pause_margin,
+                silence_threshold=manifest.audio_mix.silence_threshold,
+                prefer_ffmpeg=smoke,
+            )
+            final_wav = pause_res.output_path
+            scene_dur = max(0.5, pause_res.edited_duration)
+            pause_backend = pause_res.backend
+
+        # Mix procedural SFX stinger if scene defines sfx_cue.
+        if scene.sfx_cue and scene.sfx_cue.strip().lower() not in {"none", ""}:
+            sfx_wav = work_dir / f"sfx_{idx:03d}_{scene.scene_id}.wav"
+            synthesize_sfx_cue(scene.sfx_cue, sfx_wav)
+            mixed_wav = work_dir / f"vo_sfx_{idx:03d}_{scene.scene_id}.wav"
+            final_wav = self._mix_scene_sfx(final_wav, sfx_wav, mixed_wav)
+
+        # Scale word timings to the post-pause-removal scene duration.
+        scale_factor = scene_dur / synth.duration_seconds if synth.duration_seconds > 0 else 1.0
+        scaled_words = [
+            WordTimestamp(
+                word=w.word,
+                start=round(w.start * scale_factor, 3),
+                end=round(w.end * scale_factor, 3),
+                confidence=w.confidence,
+            )
+            for w in synth.word_timings
+        ]
+
+        segment = clip_editor.select_and_cut(
+            scene,
+            target_duration=scene_dur,
+            resolution=manifest.resolution,
+            fps=manifest.fps,
+        )
+
+        composited_scene = segment.clip_path
+        if scene.hyper_frame_overlay is not None and scene.hyper_frame_overlay.is_visible:
+            rendered_overlay = hyperframes.render_overlay(
+                scene.hyper_frame_overlay,
+                name=f"overlay_{idx:03d}_{scene.scene_id}",
+                resolution=manifest.resolution,
+            )
+            composited_scene = work_dir / f"scene_comp_{idx:03d}_{scene.scene_id}.mp4"
+            self._apply_overlay(
+                segment.clip_path,
+                rendered_overlay.png_path,
+                composited_scene,
+                spec=scene.hyper_frame_overlay,
+                scene_duration=scene_dur,
+                resolution=manifest.resolution,
+                fps=manifest.fps,
+            )
+
+        return _RenderedScene(
+            index=idx,
+            video_path=composited_scene,
+            audio_path=final_wav,
+            duration_seconds=scene_dur,
+            word_timings=scaled_words,
+            tts_backend=tts_backend,
+            pause_backend=pause_backend,
+        )
+
     def _render_in_dir(
         self,
         manifest: MediaPipelineManifest,
@@ -135,112 +279,92 @@ class VideoRenderer:
         smoke: bool,
         warnings: list[str],
     ) -> RenderReport:
+        scenes = manifest.scenes[:3] if smoke else manifest.scenes
+        broll_pool = self._resolve_broll_pool(scenes, work_dir, smoke=smoke)
+
         clip_editor = ClipEditor(
             work_dir / "clips",
-            footage_pool=self.footage_pool,
+            footage_pool=broll_pool,
             ffmpeg_bin=self.ffmpeg_bin,
         )
         hyperframes = HyperFramesGenerator(work_dir / "overlays")
 
-        scene_videos: list[Path] = []
-        scene_audios: list[Path] = []
+        worker_count = min(self.max_workers, len(scenes))
+        if worker_count > 1:
+            with ThreadPoolExecutor(max_workers=worker_count) as pool:
+                futures = [
+                    pool.submit(
+                        self._render_single_scene,
+                        idx,
+                        scene,
+                        manifest,
+                        work_dir,
+                        clip_editor,
+                        hyperframes,
+                        smoke=smoke,
+                    )
+                    for idx, scene in enumerate(scenes)
+                ]
+                rendered_scenes = [f.result() for f in futures]
+        else:
+            rendered_scenes = [
+                self._render_single_scene(
+                    idx,
+                    scene,
+                    manifest,
+                    work_dir,
+                    clip_editor,
+                    hyperframes,
+                    smoke=smoke,
+                )
+                for idx, scene in enumerate(scenes)
+            ]
+
+        # Ensure strict original scene order before concatenation & timeline assembly.
+        rendered_scenes.sort(key=lambda rs: rs.index)
+        scene_videos = [rs.video_path for rs in rendered_scenes]
+        scene_audios = [rs.audio_path for rs in rendered_scenes]
+        tts_backend = rendered_scenes[-1].tts_backend if rendered_scenes else "unknown"
+        pause_backend = rendered_scenes[-1].pause_backend if rendered_scenes else "disabled"
+
         timeline_words: list[WordTimestamp] = []
         cursor = 0.0
-        tts_backend = "unknown"
-        pause_backend = "disabled"
-
-        scenes = manifest.scenes[:3] if smoke else manifest.scenes
-
-        for idx, scene in enumerate(scenes):
-            raw_wav = work_dir / f"vo_raw_{idx:03d}.wav"
-            target_dur = min(scene.estimated_seconds, 2.0) if smoke else None
-            vo_cfg = manifest.voiceover
-            if smoke:
-                vo_cfg = vo_cfg.model_copy(update={"provider": "offline"})
-
-            synth = self.tts.synthesize(
-                scene.narration,
-                raw_wav,
-                vo_cfg,
-                target_duration=target_dur,
-            )
-            tts_backend = synth.backend
-
-            final_wav = raw_wav
-            scene_dur = synth.duration_seconds
-            should_remove_pauses = (
-                manifest.audio_mix.remove_pauses and manifest.voiceover.remove_pauses
-            )
-            if should_remove_pauses:
-                tight_wav = work_dir / f"vo_tight_{idx:03d}.wav"
-                pause_margin = min(
-                    manifest.audio_mix.pause_margin_seconds,
-                    manifest.voiceover.max_pause_ms / 1000.0,
-                )
-                pause_res = self.pause_remover.tighten(
-                    raw_wav,
-                    tight_wav,
-                    margin_seconds=pause_margin,
-                    silence_threshold=manifest.audio_mix.silence_threshold,
-                    prefer_ffmpeg=smoke,
-                )
-                final_wav = pause_res.output_path
-                scene_dur = max(0.5, pause_res.edited_duration)
-                pause_backend = pause_res.backend
-
-            # Scale word timings to the post-pause-removal scene duration.
-            scale_factor = scene_dur / synth.duration_seconds if synth.duration_seconds > 0 else 1.0
-            for w in synth.word_timings:
+        for rs in rendered_scenes:
+            for w in rs.word_timings:
                 timeline_words.append(
                     WordTimestamp(
                         word=w.word,
-                        start=round(cursor + w.start * scale_factor, 3),
-                        end=round(cursor + w.end * scale_factor, 3),
+                        start=round(cursor + w.start, 3),
+                        end=round(cursor + w.end, 3),
                         confidence=w.confidence,
                     )
                 )
+            cursor += rs.duration_seconds
 
-            segment = clip_editor.select_and_cut(
-                scene,
-                target_duration=scene_dur,
-                resolution=manifest.resolution,
-                fps=manifest.fps,
-            )
-
-            composited_scene = segment.clip_path
-            if scene.hyper_frame_overlay is not None and scene.hyper_frame_overlay.is_visible:
-                rendered_overlay = hyperframes.render_overlay(
-                    scene.hyper_frame_overlay,
-                    name=f"overlay_{idx:03d}_{scene.scene_id}",
-                    resolution=manifest.resolution,
-                )
-                composited_scene = work_dir / f"scene_comp_{idx:03d}.mp4"
-                self._apply_overlay(
-                    segment.clip_path,
-                    rendered_overlay.png_path,
-                    composited_scene,
-                    spec=scene.hyper_frame_overlay,
-                    scene_duration=scene_dur,
-                )
-
-            scene_videos.append(composited_scene)
-            scene_audios.append(final_wav)
-            cursor += scene_dur
-
-        # Concatenate all scene videos & voiceover tracks cleanly.
         concat_video = work_dir / "concat_video.mp4"
         concat_audio = work_dir / "concat_vo.wav"
         self._concat_media(scene_videos, concat_video, is_audio=False)
         self._concat_media(scene_audios, concat_audio, is_audio=True)
 
-        # Mix optional background music with sidechain ducking.
+        # Mix background music with sidechain ducking (procedural bed if none provided).
         master_audio = concat_audio
-        bg_music = manifest.audio_mix.background_music_path
-        if bg_music and Path(bg_music).exists():
+        bg_music_path: Path | None = None
+        if manifest.audio_mix.background_music_path:
+            candidate = Path(manifest.audio_mix.background_music_path)
+            if candidate.exists():
+                bg_music_path = candidate
+        if bg_music_path is None:
+            bg_music_path = generate_background_music(
+                work_dir / "procedural_bgm.wav",
+                duration_seconds=8.0 if smoke else 16.0,
+                seed=manifest.title,
+            )
+
+        if bg_music_path.exists():
             master_audio = work_dir / "master_audio.wav"
             self._mix_background_music(
                 concat_audio,
-                Path(bg_music),
+                bg_music_path,
                 master_audio,
                 music_volume_db=manifest.audio_mix.music_volume_db,
                 ducking_ratio=manifest.audio_mix.ducking_ratio,
@@ -266,16 +390,16 @@ class VideoRenderer:
             )
             captions_backend = cap_artifact.backend
 
-        # Final H.264 / AAC mux + optional burned-in or soft captions.
+        # Final H.264 / AAC mux + loudnorm (-14 LUFS) + optional burned-in captions.
         self._mux_final(
             concat_video,
             master_audio,
             output_path,
             captions_path=captions_path,
             burn_in=manifest.captions.burn_in,
+            target_lufs=manifest.audio_mix.target_lufs,
         )
 
-        # Copy sidecar subtitles next to the output MP4 for convenience.
         final_captions_out: str | None = None
         if captions_path and captions_path.exists():
             sidecar = output_path.with_suffix(captions_path.suffix)
@@ -309,6 +433,35 @@ class VideoRenderer:
             warnings=warnings,
         )
 
+    def _mix_scene_sfx(self, voice_wav: Path, sfx_wav: Path, output_wav: Path) -> Path:
+        """Blend a procedural SFX stinger at scene entry (-7 dB relative to narration)."""
+        filter_complex = (
+            "[1:a]volume=-7dB[sfx];[0:a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
+        )
+        cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i",
+            str(voice_wav),
+            "-i",
+            str(sfx_wav),
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[aout]",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            str(output_wav),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60)
+        if res.returncode != 0 or not output_wav.exists():
+            return voice_wav
+        return output_wav
+
     def _apply_overlay(
         self,
         clip_path: Path,
@@ -317,13 +470,20 @@ class VideoRenderer:
         *,
         spec,
         scene_duration: float,
+        resolution,
+        fps: int,
     ) -> None:
+        width, height = resolution.dimensions
         start = min(spec.start_offset_seconds, max(0.0, scene_duration - 0.1))
-        end = min(scene_duration, start + spec.duration_seconds)
-        x_expr, y_expr = build_keyframe_overlay_expr(spec.motion, start, end)
-        filter_complex = (
-            f"[0:v][1:v]overlay=x='{x_expr}':y='{y_expr}':"
-            f"enable='between(t,{start:.3f},{end:.3f})'[vout]"
+        max_dur = max(0.8, scene_duration - 0.5)
+        end = min(scene_duration, start + min(spec.duration_seconds, max_dur))
+        filter_complex = build_overlay_filter_complex(
+            spec.motion,
+            start,
+            end,
+            width=width,
+            height=height,
+            fps=fps,
         )
         cmd = [
             self.ffmpeg_bin,
@@ -395,7 +555,7 @@ class VideoRenderer:
             f"[0:a]asplit=2[vo_main][vo_sc];"
             f"[bg][vo_sc]sidechaincompress=threshold=0.03:ratio={ducking_ratio:.1f}:"
             f"attack=25:release=250[ducked];"
-            f"[vo_main][ducked]amix=inputs=2:duration=first:dropout_transition=2[aout]"
+            f"[vo_main][ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
         )
         cmd = [
             self.ffmpeg_bin,
@@ -428,7 +588,9 @@ class VideoRenderer:
         *,
         captions_path: Path | None,
         burn_in: bool,
+        target_lufs: float = -14.0,
     ) -> None:
+        af_loudnorm = f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11"
         cmd = [
             self.ffmpeg_bin,
             "-y",
@@ -448,6 +610,8 @@ class VideoRenderer:
                 [
                     "-vf",
                     vf,
+                    "-af",
+                    af_loudnorm,
                     "-map",
                     "0:v:0",
                     "-map",
@@ -473,6 +637,8 @@ class VideoRenderer:
         else:
             cmd.extend(
                 [
+                    "-af",
+                    af_loudnorm,
                     "-map",
                     "0:v:0",
                     "-map",
@@ -492,7 +658,6 @@ class VideoRenderer:
 
         res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=300)
         if res.returncode != 0:
-            # If libass/subtitles filter isn't compiled in FFmpeg, cleanly retry without burn-in.
             if captions_path and burn_in:
                 self._mux_final(
                     video_path,
@@ -500,6 +665,7 @@ class VideoRenderer:
                     output_path,
                     captions_path=captions_path,
                     burn_in=False,
+                    target_lufs=target_lufs,
                 )
                 return
             raise RuntimeError(f"Final FFmpeg mux failed: {res.stderr.strip()}")

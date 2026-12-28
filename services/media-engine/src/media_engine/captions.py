@@ -157,14 +157,48 @@ class CaptionGenerator:
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         )
 
+        raw_chunks = _chunk_words(words, config.max_words_per_line)
+        timed_chunks: list[tuple[float, float, list[WordTimestamp]]] = []
+        for chunk in raw_chunks:
+            start = max(0.0, chunk[0].start)
+            end = max(chunk[-1].end, start + 0.12)
+            timed_chunks.append((start, end, chunk))
+
+        # Guarantee strictly non-overlapping timestamps: prev.end <= next.start.
+        normalized_chunks: list[tuple[float, float, list[WordTimestamp]]] = []
+        for idx, (start, end, chunk) in enumerate(timed_chunks):
+            if normalized_chunks:
+                prev_start, prev_end, prev_chunk = normalized_chunks[-1]
+                if start < prev_end:
+                    # Clamp previous chunk end to current start - 0.01s if room exists.
+                    clamped_prev_end = max(prev_start + 0.04, start - 0.01)
+                    normalized_chunks[-1] = (prev_start, clamped_prev_end, prev_chunk)
+                    start = max(start, clamped_prev_end)
+            if idx + 1 < len(timed_chunks):
+                next_start = timed_chunks[idx + 1][0]
+                if end > next_start - 0.01:
+                    end = max(start + 0.04, next_start - 0.01)
+            end = max(end, start + 0.04)
+            normalized_chunks.append((start, end, chunk))
+
         lines: list[str] = []
-        for chunk in _chunk_words(words, config.max_words_per_line):
-            start_ts = format_ass_timestamp(chunk[0].start)
-            end_ts = format_ass_timestamp(max(chunk[-1].end, chunk[0].start + 0.2))
+        for start, end, chunk in normalized_chunks:
+            start_ts = format_ass_timestamp(start)
+            end_ts = format_ass_timestamp(end)
             karaoke_parts: list[str] = []
             for w in chunk:
                 cs = max(5, int(round((w.end - w.start) * 100)))
-                karaoke_parts.append(f"{{\\kf{cs}}}{_escape_ass_text(w.word)}")
+                escaped = _escape_ass_text(w.word)
+                stripped = w.word.strip("¿¡.,;:()\"'")
+                is_punchline = w.word.endswith(("!", "?")) or (
+                    len(stripped) >= 3 and stripped.isupper() and stripped.isalpha()
+                )
+                if is_punchline:
+                    karaoke_parts.append(
+                        f"{{\\kf{cs}\\b1\\c&H003946FF&\\fscx112\\fscy112}}{escaped}{{\\r}}"
+                    )
+                else:
+                    karaoke_parts.append(f"{{\\kf{cs}}}{escaped}")
             dialogue = " ".join(karaoke_parts)
             lines.append(f"Dialogue: 0,{start_ts},{end_ts},Default,,0,0,0,,{dialogue}")
 

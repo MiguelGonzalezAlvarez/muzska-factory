@@ -2,6 +2,8 @@
 
 Maps each scene's `bRollQuery` and `visualCue` to timestamped video segments,
 selecting the best local/ingested clip and slicing it cleanly with FFmpeg.
+When offline or no B-roll is available, generates a dynamic animated arcade/essay
+backdrop (gradient + retro grid + Ken Burns pan/zoom) so there is never a static black void.
 """
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
 
 from media_engine.models import Resolution, SceneSpec
 
@@ -51,6 +55,89 @@ def _score_candidate(query_tokens: set[str], candidate_path: Path) -> int:
         tok for tok in candidate_path.stem.lower().replace("-", "_").split("_") if len(tok) >= 2
     }
     return len(query_tokens & stem_tokens)
+
+
+# Act-themed moody palettes: (top_rgb, bottom_rgb, accent_rgb)
+_ACT_BACKDROP_PALETTES: list[
+    tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]
+] = [
+    ((26, 20, 48), (12, 16, 30), (230, 57, 70)),  # Act 1: Midnight violet + crimson
+    ((18, 34, 52), (10, 18, 28), (255, 209, 102)),  # Act 2: Deep steel blue + gold
+    ((34, 22, 42), (16, 12, 24), (244, 162, 97)),  # Act 3: Dark plum + amber
+    ((56, 16, 26), (18, 10, 16), (255, 77, 109)),  # Act 4: Rant crimson + ember
+    ((16, 36, 40), (10, 20, 24), (72, 202, 228)),  # Act 5: Sincere teal + ice
+    ((32, 24, 18), (14, 12, 16), (255, 183, 3)),  # Act 6: Verdict bronze + gold
+]
+
+
+def _render_backdrop_still(
+    scene: SceneSpec,
+    out_png: Path,
+    *,
+    width: int,
+    height: int,
+) -> Path:
+    """Create a rich oversized still canvas for smooth FFmpeg Ken Burns motion."""
+    # Oversize by 12% so FFmpeg can pan/drift cleanly without black borders.
+    cw = int(width * 1.12)
+    ch = int(height * 1.12)
+    act_idx = ((scene.act_number or 1) - 1) % len(_ACT_BACKDROP_PALETTES)
+    top_rgb, bot_rgb, accent_rgb = _ACT_BACKDROP_PALETTES[act_idx]
+
+    # Build vertical gradient quickly using a 1px strip scaled up.
+    strip = Image.new("RGB", (1, ch))
+    strip_px = strip.load()
+    assert strip_px is not None
+    for y in range(ch):
+        ratio = y / max(1, ch - 1)
+        r = int(top_rgb[0] + (bot_rgb[0] - top_rgb[0]) * ratio)
+        g = int(top_rgb[1] + (bot_rgb[1] - top_rgb[1]) * ratio)
+        b = int(top_rgb[2] + (bot_rgb[2] - top_rgb[2]) * ratio)
+        strip_px[0, y] = (r, g, b)
+    canvas = strip.resize((cw, ch), Image.Resampling.BILINEAR).convert("RGBA")
+
+    overlay = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    # Subtle diagonal retro-essay grid & scanline texture
+    grid_step = max(64, int(cw / 22))
+    for gx in range(0, cw, grid_step):
+        draw.line([(gx, 0), (gx, ch)], fill=(*accent_rgb, 20), width=1)
+    for gy in range(0, ch, grid_step):
+        draw.line([(0, gy), (cw, gy)], fill=(*accent_rgb, 20), width=1)
+
+    # Soft ambient accent glows in opposite corners
+    draw.ellipse(
+        [-int(cw * 0.15), -int(ch * 0.2), int(cw * 0.45), int(ch * 0.45)],
+        fill=(*accent_rgb, 34),
+    )
+    draw.ellipse(
+        [int(cw * 0.60), int(ch * 0.55), int(cw * 1.15), int(ch * 1.15)],
+        fill=(*accent_rgb, 28),
+    )
+
+    # Subtle framing bar & scene B-roll cue tag in bottom-left safe area (above captions)
+    draw.rectangle([0, 0, cw, max(6, int(ch * 0.008))], fill=(*accent_rgb, 140))
+    cue_text = (scene.b_roll_query or scene.visual_cue or scene.act).strip().upper()[:56]
+    if cue_text:
+        font = ImageFont.load_default()
+        for candidate in (
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ):
+            if Path(candidate).exists():
+                font = ImageFont.truetype(candidate, size=max(16, int(cw * 0.011)))
+                break
+        draw.text(
+            (int(cw * 0.08), int(ch * 0.10)),
+            f"CAM // {cue_text}",
+            font=font,
+            fill=(255, 255, 255, 95),
+        )
+
+    final_img = Image.alpha_composite(canvas, overlay).convert("RGB")
+    final_img.save(out_png, format="PNG")
+    return out_png
 
 
 class ClipEditor:
@@ -103,7 +190,7 @@ class ClipEditor:
                 is_synthetic=False,
             )
 
-        # Fallback: generate a dynamic stylized dark-arcade backdrop matching the scene mood.
+        # Fallback: generate a dynamic animated moody backdrop (never a static black void).
         self._render_stylized_backdrop(
             scene,
             out_path,
@@ -141,7 +228,11 @@ class ClipEditor:
                 best = (score, candidate)
         if best and best[0] > 0:
             return best[1]
-        return None
+        # Deterministic round-robin fallback across available B-roll pool clips.
+        idx = int(hashlib.sha256(scene.scene_id.encode()).hexdigest()[:4], 16) % len(
+            self.footage_pool
+        )
+        return self.footage_pool[idx]
 
     @staticmethod
     def _choose_start_offset(
@@ -149,11 +240,10 @@ class ClipEditor:
     ) -> float:
         if source_duration <= target_duration + 1.0:
             return 0.0
-        # Deterministic prompt-seeded offset to avoid reusing the exact same opening frame.
         digest = hashlib.sha256(f"{scene.scene_id}:{scene.visual_cue}".encode()).digest()
         ratio = int.from_bytes(digest[:2], "big") / 65535.0
         max_start = max(0.0, source_duration - target_duration - 0.5)
-        return round(min(max_start, max_start * 0.15 + max_start * 0.7 * ratio), 2)
+        return round(min(max_start, max_start * 0.10 + max_start * 0.80 * ratio), 2)
 
     def _cut_source_clip(
         self,
@@ -206,18 +296,34 @@ class ClipEditor:
         height: int,
         fps: int,
     ) -> None:
-        palette = ["#11131C", "#1A1423", "#101D24", "#1F1318", "#141B29"]
-        idx = int(hashlib.sha256(scene.scene_id.encode()).hexdigest()[:4], 16) % len(palette)
-        bg_color = palette[idx]
+        still_png = self.work_dir / f"bg_{scene.scene_id}.png"
+        _render_backdrop_still(scene, still_png, width=width, height=height)
+
+        # Smooth Ken Burns horizontal+vertical pan across the 12% oversized canvas.
+        dur = max(0.5, duration_seconds)
+        direction = (
+            1 if (int(hashlib.sha256(scene.scene_id.encode()).hexdigest()[:2], 16) % 2 == 0) else -1
+        )
+        if direction > 0:
+            x_pan = f"(iw-{width})*min(1,t/{dur:.3f})"
+        else:
+            x_pan = f"(iw-{width})*(1-min(1,t/{dur:.3f}))"
+        y_pan = f"(ih-{height})*(0.5+0.4*sin(2*PI*t/{max(dur, 4.0):.3f}))"
+        vf = f"crop={width}:{height}:x='{x_pan}':y='{y_pan}',vignette=PI/5,format=yuv420p"
+
         cmd = [
             self.ffmpeg_bin,
             "-y",
-            "-f",
-            "lavfi",
+            "-loop",
+            "1",
+            "-framerate",
+            str(fps),
             "-i",
-            f"color=c={bg_color}:s={width}x{height}:r={fps}:d={duration_seconds:.3f}",
+            str(still_png),
+            "-t",
+            f"{dur:.3f}",
             "-vf",
-            "vignette=PI/4,format=yuv420p",
+            vf,
             "-an",
             "-c:v",
             "libx264",

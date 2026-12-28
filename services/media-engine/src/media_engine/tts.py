@@ -21,6 +21,27 @@ from typing import Protocol
 
 from media_engine.models import VoiceoverConfig, WordTimestamp
 
+# Act-aware Castilian Spanish prosody profiles (rate, pitch) for dynamic Muzska89 delivery.
+ACT_PROSODY_PROFILES: dict[int, tuple[str, str]] = {
+    1: ("+3%", "-2Hz"),  # Act 1: Cold open / deadpan intro
+    2: ("+6%", "+0Hz"),  # Act 2: Hype vs Reality / ironic setup
+    3: ("+7%", "+0Hz"),  # Act 3: Core mechanics / deep-dive dissection
+    4: ("+11%", "+3Hz"),  # Act 4: Rant climax / rapid escalation
+    5: ("+0%", "-1Hz"),  # Act 5: Momento de Honestidad / sincere pause
+    6: ("+4%", "-2Hz"),  # Act 6: Verdict & deadpan troll score
+}
+
+
+def apply_act_prosody(config: VoiceoverConfig, act_number: int | None) -> VoiceoverConfig:
+    """Return a VoiceoverConfig tuned with act-specific rate and pitch."""
+    if act_number is None:
+        return config
+    profile = ACT_PROSODY_PROFILES.get(act_number)
+    if profile is None:
+        return config
+    rate, pitch = profile
+    return config.model_copy(update={"rate": rate, "pitch": pitch})
+
 
 @dataclass(frozen=True)
 class SynthesisResult:

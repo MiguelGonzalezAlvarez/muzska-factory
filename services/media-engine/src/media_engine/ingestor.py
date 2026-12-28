@@ -9,6 +9,7 @@ Security notes:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -65,13 +66,21 @@ class MediaIngestor:
         rate_limit_seconds: float = 1.0,
         max_download_rate: str = "4M",
         yt_dlp_bin: str | None = None,
+        cookies_file: Path | None = None,
     ) -> None:
         self.output_dir = output_dir.resolve()
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.rate_limit_seconds = max(0.0, rate_limit_seconds)
         self.max_download_rate = max_download_rate
         self.yt_dlp_bin = yt_dlp_bin or shutil.which("yt-dlp") or "yt-dlp"
+        env_cookies = os.environ.get("YT_DLP_COOKIES")
+        self.cookies_file = cookies_file or (Path(env_cookies) if env_cookies else None)
         self._last_request_ts: float = 0.0
+
+    def _cookie_args(self) -> list[str]:
+        if self.cookies_file and self.cookies_file.exists():
+            return ["--cookies", str(self.cookies_file.resolve())]
+        return []
 
     def _throttle(self) -> None:
         if self.rate_limit_seconds <= 0:
@@ -91,6 +100,7 @@ class MediaIngestor:
         self._throttle()
         cmd = [
             self.yt_dlp_bin,
+            *self._cookie_args(),
             "--no-playlist",
             "--dump-single-json",
             "--no-warnings",
@@ -115,6 +125,7 @@ class MediaIngestor:
         out_tmpl = self._safe_output_template(prefix)
         cmd = [
             self.yt_dlp_bin,
+            *self._cookie_args(),
             "--no-playlist",
             "--restrict-filenames",
             "--limit-rate",
@@ -140,6 +151,7 @@ class MediaIngestor:
         *,
         max_results: int = 1,
         max_duration_seconds: int = 300,
+        timeout_seconds: int = 60,
     ) -> list[IngestedAsset]:
         """Search and download gameplay/trailer B-roll clips via `ytsearchN:<query>`."""
         clean_query = query.strip()
@@ -151,6 +163,7 @@ class MediaIngestor:
         out_tmpl = self._safe_output_template(f"broll_{clean_query}")
         cmd = [
             self.yt_dlp_bin,
+            *self._cookie_args(),
             "--no-playlist",
             "--restrict-filenames",
             "--limit-rate",
@@ -165,7 +178,9 @@ class MediaIngestor:
             "--",
             search_target,
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=300)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, check=False, timeout=timeout_seconds
+        )
         if result.returncode != 0:
             raise RuntimeError(f"yt-dlp B-roll search failed: {result.stderr.strip()}")
 
@@ -176,6 +191,45 @@ class MediaIngestor:
                 continue
             assets.append(self._parse_download_output(search_target, line))
         return assets
+
+    def search_broll_batch(
+        self,
+        queries: list[str],
+        *,
+        max_unique_queries: int = 5,
+        per_query_timeout: int = 45,
+    ) -> list[Path]:
+        """Deduplicate queries, reuse cached local clips, and download missing B-roll safely."""
+        unique_queries: list[str] = []
+        seen: set[str] = set()
+        for q in queries:
+            norm = " ".join(q.strip().lower().split())
+            if norm and norm not in seen:
+                seen.add(norm)
+                unique_queries.append(q.strip())
+            if len(unique_queries) >= max_unique_queries:
+                break
+
+        collected: list[Path] = []
+        for query in unique_queries:
+            prefix = sanitize_filename(f"broll_{query}")
+            cached = sorted(self.output_dir.glob(f"{prefix}_*.mp4"))
+            if cached:
+                collected.append(cached[0].resolve())
+                continue
+            try:
+                assets = self.search_broll(
+                    query,
+                    max_results=1,
+                    max_duration_seconds=240,
+                    timeout_seconds=per_query_timeout,
+                )
+                for asset in assets:
+                    if asset.local_path.exists():
+                        collected.append(asset.local_path)
+            except Exception:
+                continue
+        return collected
 
     def _parse_download_output(self, source_query: str, raw_json: str) -> IngestedAsset:
         lines = [ln.strip() for ln in raw_json.splitlines() if ln.strip().startswith("{")]

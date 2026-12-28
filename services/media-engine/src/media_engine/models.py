@@ -97,14 +97,14 @@ class HyperFrameOverlaySpec(CamelModel):
         validation_alias=AliasChoices("subtitle", "subtext"),
     )
     badge: str | None = Field(default=None, max_length=60)
-    score: str | None = Field(default=None, max_length=32)
+    score: str | None = Field(default=None, max_length=96)
     accent_color: str = Field(default="#E63946", pattern=r"^#[0-9A-Fa-f]{6}$")
     motion: KeyframeMotion = Field(
         default=KeyframeMotion.PUNCH_ZOOM,
         validation_alias=AliasChoices("motion", "animation"),
     )
     start_offset_seconds: float = Field(default=0.0, ge=0.0)
-    duration_seconds: float = Field(default=2.5, gt=0.0)
+    duration_seconds: float = Field(default=4.5, gt=0.0)
 
     @model_validator(mode="before")
     @classmethod

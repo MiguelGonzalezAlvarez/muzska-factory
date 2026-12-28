@@ -99,7 +99,8 @@ def cmd_check_tools(args: argparse.Namespace) -> int:
 
 def cmd_study(args: argparse.Namespace) -> int:
     out_dir = Path(args.output_dir).resolve()
-    ingestor = MediaIngestor(out_dir / "downloads")
+    cookies = Path(args.cookies).resolve() if args.cookies else None
+    ingestor = MediaIngestor(out_dir / "downloads", cookies_file=cookies)
     if args.metadata_only:
         meta = ingestor.fetch_metadata(args.youtube_url)
         summary = {
@@ -148,9 +149,11 @@ def cmd_render(args: argparse.Namespace) -> int:
         output_path = manifest_path.parent / f"{manifest.job_id}.mp4"
     footage_pool = [Path(p) for p in (args.footage or [])]
 
+    cache_dir = output_path.parent / ".broll-cache"
     renderer = VideoRenderer(
         offline_tts=smoke or args.offline_tts,
         footage_pool=footage_pool,
+        broll_cache_dir=cache_dir,
     )
     report = renderer.render(manifest, output_path, smoke=smoke)
     print(json.dumps(report.model_dump(by_alias=True), indent=2, ensure_ascii=False))
@@ -180,6 +183,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--metadata-only",
         action="store_true",
         help="Only fetch video metadata via yt-dlp without downloading audio",
+    )
+    p_study.add_argument(
+        "--cookies",
+        help="Optional path to Netscape cookies.txt for age-restricted YouTube videos",
     )
     p_study.set_defaults(func=cmd_study)
 
