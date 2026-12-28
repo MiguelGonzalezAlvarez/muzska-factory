@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MediaPipelineManifestSchema, VideoJobRequestSchema } from "@muzska/contracts";
 import { buildOfflineResearchDossier } from "../src/adapters/firecrawl.ts";
 import {
+  DEFAULT_RENDER_TIMEOUT_MS,
   MediaEngineBridge,
   type SubprocessRunner,
   buildMediaManifest,
+  parseReportedDuration,
 } from "../src/adapters/media-bridge.ts";
 import { DEFAULT_MUZSKA_STYLE_DNA, generateScript } from "../src/agents/scriptwriter.ts";
 
@@ -28,7 +30,43 @@ afterEach(() => {
   }
 });
 
+describe("parseReportedDuration (FAC-1)", () => {
+  test("parses multi-line pretty-printed RenderReport JSON", () => {
+    const pretty = JSON.stringify(
+      {
+        output_path: "/tmp/out.mp4",
+        duration_seconds: 742.85,
+        width: 1920,
+        height: 1080,
+      },
+      null,
+      2,
+    );
+    expect(parseReportedDuration(pretty)).toBe(742.85);
+  });
+
+  test("parses log-prefixed multi-line JSON and single-line JSON", () => {
+    const logPrefixed = [
+      "[media-engine] rendering 44 scenes...",
+      "[media-engine] loudnorm complete (-14.1 LUFS)",
+      "{",
+      '  "outputPath": "/tmp/out.mp4",',
+      '  "durationSeconds": 781.2',
+      "}",
+    ].join("\n");
+    expect(parseReportedDuration(logPrefixed)).toBe(781.2);
+    expect(parseReportedDuration('{"durationSeconds": 12.5}')).toBe(12.5);
+    expect(parseReportedDuration("no duration here")).toBeNull();
+  });
+});
+
 describe("MediaEngineBridge", () => {
+  test("defaults non-smoke render timeout to >= 900_000ms (FAC-2)", () => {
+    const bridge = new MediaEngineBridge();
+    expect(bridge.timeoutMs).toBeGreaterThanOrEqual(DEFAULT_RENDER_TIMEOUT_MS);
+    expect(bridge.timeoutMs).toBeGreaterThanOrEqual(900_000);
+  });
+
   test("builds valid MediaPipelineManifest and invokes uv run media-engine render", async () => {
     const tmp = createTempDir("muzska-bridge-");
     const fakeMediaDir = join(tmp, "media-engine");
@@ -51,8 +89,6 @@ describe("MediaEngineBridge", () => {
     expect(manifest.targetDurationSeconds).toBeGreaterThanOrEqual(720);
     expect(manifest.scenes.length).toBeGreaterThanOrEqual(35);
 
-    // Create fake media-engine dir so bridge invokes runner
-    const { mkdirSync } = await import("node:fs");
     mkdirSync(fakeMediaDir, { recursive: true });
 
     let capturedCmd: string[] = [];
@@ -61,7 +97,7 @@ describe("MediaEngineBridge", () => {
       writeFileSync(outputPath, "fake-mp4-bytes", "utf8");
       return {
         exitCode: 0,
-        stdout: JSON.stringify({ outputPath, durationSeconds: 760.5 }),
+        stdout: JSON.stringify({ output_path: outputPath, duration_seconds: 760.5 }, null, 2),
         stderr: "",
       };
     };
@@ -86,10 +122,40 @@ describe("MediaEngineBridge", () => {
     ]);
   });
 
+  test("rejects missing durationSeconds in non-smoke mode (FAC-1)", async () => {
+    const tmp = createTempDir("muzska-bridge-nodur-");
+    const fakeMediaDir = join(tmp, "media-engine");
+    mkdirSync(fakeMediaDir, { recursive: true });
+
+    const dossier = buildOfflineResearchDossier("Dark Souls II", "videogame");
+    const script = await generateScript(dossier, DEFAULT_MUZSKA_STYLE_DNA, {
+      jobId: "bridge-nodur",
+      forceDeterministic: true,
+    });
+    const fullReq = VideoJobRequestSchema.parse({
+      title: "Dark Souls II",
+      mediaType: "videogame",
+      dryRun: false,
+    });
+    const fullOut = join(tmp, "full.mp4");
+    const fullManifest = buildMediaManifest(script, fullReq, DEFAULT_MUZSKA_STYLE_DNA, fullOut);
+
+    const bridge = new MediaEngineBridge({
+      mediaEngineDir: fakeMediaDir,
+      runner: async () => {
+        writeFileSync(fullOut, "mp4-bytes", "utf8");
+        return { exitCode: 0, stdout: "render finished without json report", stderr: "" };
+      },
+    });
+
+    await expect(bridge.render(fullManifest, join(tmp, "manifest.json"))).rejects.toThrow(
+      "without reporting durationSeconds",
+    );
+  });
+
   test("adds --smoke flag in dry-run mode and rejects under-duration full renders", async () => {
     const tmp = createTempDir("muzska-bridge-smoke-");
     const fakeMediaDir = join(tmp, "media-engine");
-    const { mkdirSync } = await import("node:fs");
     mkdirSync(fakeMediaDir, { recursive: true });
 
     const dossier = buildOfflineResearchDossier("Morbius", "movie");

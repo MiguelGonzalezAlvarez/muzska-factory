@@ -9,9 +9,12 @@ import {
   MIN_PRODUCTION_DURATION_SECONDS,
   type MediaPipelineManifest,
   type ModelVersion,
+  ModelVersionSchema,
   type MuzskaStyleDNA,
   type ResearchDossier,
+  ResearchDossierSchema,
   type ScriptDocument,
+  ScriptDocumentSchema,
   type VideoJobRequest,
   VideoJobRequestSchema,
   isProductionDurationCompliant,
@@ -28,6 +31,7 @@ import {
   type MediaBridgeOptions,
   MediaEngineBridge,
   type MediaRenderResult,
+  RenderTimeoutError,
   buildMediaManifest,
 } from "../adapters/media-bridge.ts";
 import {
@@ -176,6 +180,10 @@ export interface FactoryRunResult {
   events: TelemetryEvent[];
 }
 
+export interface ResumeRunOptions {
+  autoApprove?: boolean;
+}
+
 function createInitialStages(): Record<FactoryStage, StageRecord> {
   const stages = {} as Record<FactoryStage, StageRecord>;
   for (const stage of FACTORY_STAGES) {
@@ -207,6 +215,19 @@ function generateRunId(title: string): string {
     .slice(0, 14);
   const rand = Math.random().toString(36).slice(2, 6);
   return `${stamp}-${slugifyTitle(title).slice(0, 20)}-${rand}`;
+}
+
+function isNonRetryableError(err: unknown): boolean {
+  if (err instanceof RenderTimeoutError) {
+    return true;
+  }
+  if (err && typeof err === "object" && "retryable" in err) {
+    return (err as { retryable?: unknown }).retryable === false;
+  }
+  if (err instanceof Error && /\btimed out\b/i.test(err.message)) {
+    return true;
+  }
+  return false;
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -299,6 +320,97 @@ export class MuzskaFactoryEngine {
     };
 
     const artifacts: WorkflowArtifacts = {};
+    return this.executeStages(runId, runDir, state, artifacts, {
+      isResume: false,
+      grantGateApproval: false,
+    });
+  }
+
+  async resume(runId: string, options: ResumeRunOptions = {}): Promise<FactoryRunResult> {
+    const runDir = join(this.runsDir, runId);
+    const state = await getRunStatus(runId, this.runsDir);
+    if (!state) {
+      throw new Error(`Run not found: ${runId}`);
+    }
+    if (state.status === "completed") {
+      return {
+        runId,
+        runDir,
+        state,
+        artifacts: await this.loadPersistedArtifacts(runDir),
+        events: [],
+      };
+    }
+
+    const artifacts = await this.loadPersistedArtifacts(runDir);
+    state.status = "running";
+    state.error = undefined;
+
+    return this.executeStages(runId, runDir, state, artifacts, {
+      isResume: true,
+      grantGateApproval: options.autoApprove ?? true,
+    });
+  }
+
+  private async loadPersistedArtifacts(runDir: string): Promise<WorkflowArtifacts> {
+    const artifacts: WorkflowArtifacts = {};
+
+    const stylePath = join(runDir, "style-dna.json");
+    if (existsSync(stylePath)) {
+      const model = ModelVersionSchema.parse(JSON.parse(await readFile(stylePath, "utf8")));
+      artifacts.styleVersion = model.version;
+      artifacts.styleDna = model.styleDna;
+    }
+
+    const dossierPath = join(runDir, "research-dossier.json");
+    if (existsSync(dossierPath)) {
+      artifacts.researchDossier = ResearchDossierSchema.parse(
+        JSON.parse(await readFile(dossierPath, "utf8")),
+      );
+    }
+
+    const scriptPath = join(runDir, "script.json");
+    if (existsSync(scriptPath)) {
+      artifacts.script = ScriptDocumentSchema.parse(JSON.parse(await readFile(scriptPath, "utf8")));
+    }
+
+    const evalPath = join(runDir, "eval-scorecard.json");
+    if (existsSync(evalPath)) {
+      const parsed = JSON.parse(await readFile(evalPath, "utf8")) as {
+        scorecard?: EvalScorecard;
+        experimentRun?: ExperimentRun;
+        gateDecision?: GateDecision | null;
+      };
+      artifacts.scorecard = parsed.scorecard;
+      artifacts.experimentRun = parsed.experimentRun;
+      if (parsed.gateDecision) {
+        artifacts.gateDecision = parsed.gateDecision;
+      }
+    }
+
+    const manifestPath = join(runDir, "media-manifest.json");
+    if (existsSync(manifestPath)) {
+      artifacts.mediaManifest = JSON.parse(
+        await readFile(manifestPath, "utf8"),
+      ) as MediaPipelineManifest;
+    }
+
+    const renderPath = join(runDir, "render-result.json");
+    if (existsSync(renderPath)) {
+      artifacts.renderResult = JSON.parse(await readFile(renderPath, "utf8")) as MediaRenderResult;
+    }
+
+    return artifacts;
+  }
+
+  private async executeStages(
+    runId: string,
+    runDir: string,
+    state: WorkflowRunState,
+    artifacts: WorkflowArtifacts,
+    execOpts: { isResume: boolean; grantGateApproval: boolean },
+  ): Promise<FactoryRunResult> {
+    const request = state.request;
     const events: TelemetryEvent[] = [];
 
     const emit = async (
@@ -334,7 +446,8 @@ export class MuzskaFactoryEngine {
         title: request.title,
         mediaType: request.mediaType,
         dryRun: request.dryRun,
-        autoApprove: request.autoApprove || this.autoApprove,
+        autoApprove: request.autoApprove || this.autoApprove || execOpts.grantGateApproval,
+        resumed: execOpts.isResume,
       },
     });
 
@@ -419,7 +532,6 @@ export class MuzskaFactoryEngine {
         });
         artifacts.experimentRun = experimentRun;
 
-        // If a @challenger exists alongside @champion and we just ran challenger, run the promotion gate
         const champion = this.registry.getChampion();
         const challenger = this.registry.getChallenger();
         if (
@@ -548,18 +660,24 @@ export class MuzskaFactoryEngine {
 
     try {
       for (const stage of FACTORY_STAGES) {
-        state.currentStage = stage;
         const record = state.stages[stage];
+        if (execOpts.isResume && record.status === "completed") {
+          continue;
+        }
+
+        state.currentStage = stage;
 
         // Human-in-the-loop approval gate check before executing gated stage
         const isGated = this.approvalGates.has(stage);
-        const isAutoApproved = Boolean(request.autoApprove || this.autoApprove);
+        const isAutoApproved = Boolean(
+          request.autoApprove || this.autoApprove || execOpts.grantGateApproval,
+        );
 
         if (isGated) {
           if (isAutoApproved) {
             await emit("gate:approved", {
               stage,
-              metadata: { mode: "auto" },
+              metadata: { mode: execOpts.isResume ? "resume" : "auto" },
             });
           } else if (this.onApprovalRequired) {
             record.status = "awaiting_approval";
@@ -582,14 +700,13 @@ export class MuzskaFactoryEngine {
             state.status = "running";
             await emit("gate:approved", { stage, metadata: { mode: "human" } });
           } else {
-            // Non-interactive without --auto pauses the run cleanly awaiting approval
             record.status = "awaiting_approval";
             state.status = "awaiting_approval";
             await persistState();
             await emit("gate:waiting", {
               stage,
               metadata: {
-                message: "Re-run with --auto or provide an approval handler to continue.",
+                message: `Paused awaiting approval. Run 'resume ${runId}' or re-run with --auto.`,
               },
             });
             return { runId, runDir, state, artifacts, events };
@@ -627,6 +744,9 @@ export class MuzskaFactoryEngine {
             lastError = err;
             const message = err instanceof Error ? err.message : String(err);
             record.error = message;
+            if (isNonRetryableError(err)) {
+              break;
+            }
             if (attempt <= this.maxRetries) {
               await sleep(this.retryDelayMs * attempt);
             }

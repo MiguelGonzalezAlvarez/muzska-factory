@@ -10,6 +10,18 @@ import {
   type VideoJobRequest,
 } from "@muzska/contracts";
 
+export const DEFAULT_RENDER_TIMEOUT_MS = 900_000;
+export const DEFAULT_SMOKE_TIMEOUT_MS = 120_000;
+
+export class RenderTimeoutError extends Error {
+  public readonly retryable = false;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "RenderTimeoutError";
+  }
+}
+
 export interface SubprocessResult {
   exitCode: number;
   stdout: string;
@@ -24,6 +36,7 @@ export type SubprocessRunner = (
 export interface MediaBridgeOptions {
   mediaEngineDir?: string;
   timeoutMs?: number;
+  smokeTimeoutMs?: number;
   runner?: SubprocessRunner;
   verifyOutputExists?: boolean;
 }
@@ -38,6 +51,13 @@ export interface MediaRenderResult {
   stdout: string;
   stderr: string;
   simulated: boolean;
+}
+
+function parseEnvTimeoutMs(): number | undefined {
+  const raw = process.env.MUZSKA_RENDER_TIMEOUT_MS;
+  if (!raw) return undefined;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 export function buildMediaManifest(
@@ -104,44 +124,123 @@ async function defaultSubprocessRunner(
     stderr: "pipe",
   });
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    setTimeout(() => {
+    timer = setTimeout(() => {
       try {
         proc.kill();
       } catch {
         // Ignore kill error if process already exited
       }
-      reject(new Error(`Subprocess timed out after ${options.timeoutMs}ms: ${cmd.join(" ")}`));
+      reject(
+        new RenderTimeoutError(
+          `Subprocess timed out after ${options.timeoutMs}ms: ${cmd.join(" ")}`,
+        ),
+      );
     }, options.timeoutMs);
   });
 
-  const [exitCode, stdout, stderr] = await Promise.race([
-    Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]),
-    timeoutPromise,
-  ]);
-
-  return { exitCode, stdout, stderr };
+  try {
+    const [exitCode, stdout, stderr] = await Promise.race([
+      Promise.all([
+        proc.exited,
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]),
+      timeoutPromise,
+    ]);
+    return { exitCode, stdout, stderr };
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
 }
 
-function parseReportedDuration(stdout: string): number | null {
-  // Try JSON line with durationSeconds / duration_seconds
-  for (const line of stdout.split("\n").reverse()) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      try {
-        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-        const value = parsed.durationSeconds ?? parsed.duration_seconds ?? parsed.duration;
-        if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-          return value;
-        }
-      } catch {
-        // Ignore non-JSON lines
+function extractDurationFromObject(parsed: unknown): number | null {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  const record = parsed as Record<string, unknown>;
+  const value = record.durationSeconds ?? record.duration_seconds ?? record.duration;
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  return null;
+}
+
+function extractLastJsonObject(text: string): string | null {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let startIdx = -1;
+  let lastBlock: string | null = null;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      if (depth === 0) {
+        startIdx = i;
+      }
+      depth += 1;
+    } else if (ch === "}" && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && startIdx !== -1) {
+        lastBlock = text.slice(startIdx, i + 1);
+        startIdx = -1;
       }
     }
   }
 
-  // Fallback regex for "duration: 742.5s" or "duration=742.5"
-  const match = stdout.match(/duration(?:_seconds|Seconds)?\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+  return lastBlock;
+}
+
+export function parseReportedDuration(stdout: string): number | null {
+  const trimmed = stdout.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  // 1. Try parsing full stdout as JSON (handles multi-line pretty-printed RenderReport JSON)
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const duration = extractDurationFromObject(JSON.parse(trimmed));
+      if (duration !== null) {
+        return duration;
+      }
+    } catch {
+      // Fall through to balanced JSON block extraction
+    }
+  }
+
+  // 2. Extract the last balanced {...} JSON block (handles log-prefixed multi-line JSON)
+  const lastJsonBlock = extractLastJsonObject(trimmed);
+  if (lastJsonBlock) {
+    try {
+      const duration = extractDurationFromObject(JSON.parse(lastJsonBlock));
+      if (duration !== null) {
+        return duration;
+      }
+    } catch {
+      // Fall through to regex fallback
+    }
+  }
+
+  // 3. Fallback regex supporting both quoted JSON keys and plain key=value / key: value logs
+  const match = stdout.match(/"?duration(?:_seconds|Seconds)?"?\s*[:=]\s*(\d+(?:\.\d+)?)/i);
   if (match?.[1]) {
     const num = Number.parseFloat(match[1]);
     if (Number.isFinite(num) && num > 0) {
@@ -154,7 +253,8 @@ function parseReportedDuration(stdout: string): number | null {
 
 export class MediaEngineBridge {
   private readonly mediaEngineDir: string;
-  private readonly timeoutMs: number;
+  public readonly timeoutMs: number;
+  public readonly smokeTimeoutMs: number;
   private readonly runner: SubprocessRunner;
   private readonly verifyOutputExists: boolean;
 
@@ -162,7 +262,9 @@ export class MediaEngineBridge {
     this.mediaEngineDir = resolve(
       options.mediaEngineDir ?? resolve(process.cwd(), "services/media-engine"),
     );
-    this.timeoutMs = options.timeoutMs ?? 300_000;
+    const envTimeout = parseEnvTimeoutMs();
+    this.timeoutMs = options.timeoutMs ?? envTimeout ?? DEFAULT_RENDER_TIMEOUT_MS;
+    this.smokeTimeoutMs = options.smokeTimeoutMs ?? options.timeoutMs ?? DEFAULT_SMOKE_TIMEOUT_MS;
     this.runner = options.runner ?? defaultSubprocessRunner;
     this.verifyOutputExists = options.verifyOutputExists ?? true;
   }
@@ -226,9 +328,10 @@ export class MediaEngineBridge {
       args.push("--smoke");
     }
 
+    const effectiveTimeoutMs = validated.smokeMode ? this.smokeTimeoutMs : this.timeoutMs;
     const result = await this.runner(args, {
       cwd: this.mediaEngineDir,
-      timeoutMs: this.timeoutMs,
+      timeoutMs: effectiveTimeoutMs,
     });
 
     if (result.exitCode !== 0) {
@@ -243,9 +346,14 @@ export class MediaEngineBridge {
 
     const estimatedDuration = validated.scenes.reduce((acc, s) => acc + s.estimatedSeconds, 0);
     const reportedDuration = parseReportedDuration(result.stdout);
-    const durationSeconds =
-      reportedDuration ??
-      (validated.smokeMode ? Math.min(estimatedDuration, 30) : estimatedDuration);
+
+    if (reportedDuration === null && !validated.smokeMode) {
+      throw new Error(
+        "media-engine render completed without reporting durationSeconds in stdout; refusing to trust script estimate in non-smoke mode.",
+      );
+    }
+
+    const durationSeconds = reportedDuration ?? Math.min(estimatedDuration, 30);
 
     const minRequiredSeconds = validated.smokeMode ? 1 : validated.targetDurationSeconds;
     if (durationSeconds < minRequiredSeconds) {

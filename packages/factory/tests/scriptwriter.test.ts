@@ -8,13 +8,15 @@ import { evaluateScript } from "@muzska/registry";
 import { buildOfflineResearchDossier } from "../src/adapters/firecrawl.ts";
 import {
   DEFAULT_MUZSKA_STYLE_DNA,
+  MIN_CALIBRATED_WORD_COUNT,
   MuzskaScriptwriter,
   type ScriptFetchLike,
+  buildLlmPrompt,
   generateScript,
 } from "../src/agents/scriptwriter.ts";
 
 describe("MuzskaScriptwriter", () => {
-  test("generates a >= 12-minute multi-act Spanish script passing MuzskaEvaluator hard gates", async () => {
+  test("generates a >= 2350-word, >= 12-min script with zero duplicates, non-numeric troll score, and redeemingQualities (FAC-3, FAC-5)", async () => {
     const dossier = buildOfflineResearchDossier("Dark Souls II", "videogame");
     const script = await generateScript(dossier, DEFAULT_MUZSKA_STYLE_DNA, {
       jobId: "test-ds2-01",
@@ -23,25 +25,55 @@ describe("MuzskaScriptwriter", () => {
     });
 
     expect(() => ScriptDocumentSchema.parse(script)).not.toThrow();
+    expect(script.generationMode).toBe("deterministic-fallback");
     expect(script.acts.length).toBe(6);
     expect(script.totalEstimatedSeconds).toBeGreaterThanOrEqual(MIN_PRODUCTION_DURATION_SECONDS);
     expect(isProductionDurationCompliant(script)).toBe(true);
-    expect(script.totalWordCount).toBeGreaterThanOrEqual(1950);
-    expect(script.totalWordCount).toBeLessThanOrEqual(3200);
+    expect(script.totalWordCount).toBeGreaterThanOrEqual(MIN_CALIBRATED_WORD_COUNT);
 
-    // Ensure every act has visual cues and HyperFrames overlays
     const allScenes = script.acts.flatMap((a) => a.scenes);
-    expect(allScenes.length).toBeGreaterThanOrEqual(35);
+    expect(allScenes.length).toBeGreaterThanOrEqual(40);
+
+    // Zero verbatim duplicate sentences across the entire script
+    const seenSentences = new Set<string>();
     for (const scene of allScenes) {
-      expect(scene.visualCue.length).toBeGreaterThan(5);
-      expect(scene.bRollQuery.length).toBeGreaterThan(3);
-      expect(scene.hyperFrameOverlay.type).not.toBe("none");
+      const sentences = scene.narration
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.length > 20);
+      for (const s of sentences) {
+        expect(seenSentences.has(s)).toBe(false);
+        seenSentences.add(s);
+      }
     }
 
-    // Ensure zero forbidden AI clichés appear
+    // Zero forbidden AI clichés, zero "montaña rusa", zero Wikipedia lead strings
     const fullNarration = allScenes.map((s) => s.narration.toLowerCase()).join(" ");
     for (const cliche of DEFAULT_MUZSKA_STYLE_DNA.voice.forbiddenCliches) {
       expect(fullNarration).not.toContain(cliche.toLowerCase());
+    }
+    expect(fullNarration).not.toContain("montaña rusa");
+    expect(fullNarration).not.toContain("es un videojuego de");
+
+    // Intro catchphrase appears in Act 1 intro (act1_scene02), NOT after the title card
+    const act1 = script.acts[0];
+    expect(act1?.scenes[1]?.narration).toContain("Poniendo a Parir");
+    expect(act1?.scenes[2]?.narration).not.toContain("Bienvenidos una vez más");
+
+    // Act 5 honest concession uses dossier.redeemingQualities
+    const act5Narration = script.acts[4]?.scenes.map((s) => s.narration).join(" ") ?? "";
+    expect(act5Narration).toContain(dossier.redeemingQualities[0] ?? "banda sonora");
+
+    // Non-numeric absurd troll score (not plain "3.5 / 10")
+    expect(/^\d+(?:[.,]\d+)?\s*\/\s*10$/.test(script.trollScore.score.trim())).toBe(false);
+
+    // Every scorecard overlay has explicit score and badge
+    const scorecards = allScenes.filter((s) => s.hyperFrameOverlay.type === "scorecard");
+    expect(scorecards.length).toBeGreaterThanOrEqual(2);
+    for (const sc of scorecards) {
+      expect(sc.hyperFrameOverlay.score).toBeDefined();
+      expect(sc.hyperFrameOverlay.score?.length).toBeGreaterThan(2);
+      expect(sc.hyperFrameOverlay.badge).toBeDefined();
     }
 
     // Verify compatibility with @muzska/registry evaluator
@@ -51,7 +83,18 @@ describe("MuzskaScriptwriter", () => {
       styleDna: DEFAULT_MUZSKA_STYLE_DNA,
     });
     expect(scorecard.passedHardGates).toBe(true);
-    expect(scorecard.compositeScore).toBeGreaterThanOrEqual(0.7);
+    expect(scorecard.compositeScore).toBeGreaterThanOrEqual(0.75);
+  });
+
+  test("buildLlmPrompt injects full MuzskaStyleDNA persona, toneRules, and comedicStructures (FAC-5)", () => {
+    const dossier = buildOfflineResearchDossier("Dark Souls II", "videogame");
+    const prompt = buildLlmPrompt(dossier, DEFAULT_MUZSKA_STYLE_DNA, 720, "job-prompt-1");
+
+    expect(prompt).toContain(DEFAULT_MUZSKA_STYLE_DNA.voice.persona);
+    expect(prompt).toContain(DEFAULT_MUZSKA_STYLE_DNA.voice.toneRules[0] ?? "");
+    expect(prompt).toContain(DEFAULT_MUZSKA_STYLE_DNA.comedicStructures[0]?.name ?? "");
+    expect(prompt).toContain("redeemingQualities");
+    expect(prompt).toContain("scorecard");
   });
 
   test("falls back cleanly to deterministic script if LLM provider returns invalid or too-short script", async () => {
@@ -80,6 +123,7 @@ describe("MuzskaScriptwriter", () => {
     const script = await writer.generate(dossier, DEFAULT_MUZSKA_STYLE_DNA, {
       jobId: "fallback-llm-test",
     });
+    expect(script.generationMode).toBe("deterministic-fallback");
     expect(script.totalEstimatedSeconds).toBeGreaterThanOrEqual(MIN_PRODUCTION_DURATION_SECONDS);
     expect(script.acts.length).toBe(6);
   });

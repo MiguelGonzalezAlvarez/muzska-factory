@@ -29,6 +29,12 @@ export interface ProduceCliCommand {
   json: boolean;
 }
 
+export interface ResumeCliCommand {
+  command: "resume";
+  runId: string;
+  json: boolean;
+}
+
 export interface StatusCliCommand {
   command: "status";
   runId: string;
@@ -50,6 +56,7 @@ export interface HelpCliCommand {
 
 export type ParsedCliCommand =
   | ProduceCliCommand
+  | ResumeCliCommand
   | StatusCliCommand
   | RegistryCliCommand
   | HelpCliCommand;
@@ -125,6 +132,24 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
     };
   }
 
+  if (subcommand === "resume") {
+    let runId = "";
+    let json = false;
+    for (const arg of args) {
+      if (arg === "--json") {
+        json = true;
+      } else if (arg.startsWith("-")) {
+        throw new Error(`Unknown option for resume: ${arg}`);
+      } else if (!runId) {
+        runId = arg;
+      }
+    }
+    if (!runId) {
+      throw new Error("Usage: resume <runId> [--json]");
+    }
+    return { command: "resume", runId, json };
+  }
+
   if (subcommand === "status") {
     let runId = "";
     let json = false;
@@ -193,6 +218,7 @@ export function formatHelpText(): string {
     "",
     "Usage:",
     '  produce "<title>" [--type videogame|series|movie] [--min-minutes 12] [--resolution 1080p|4k] [--style @champion] [--auto] [--dry-run] [--json]',
+    "  resume <runId> [--json]",
     "  status <runId> [--json]",
     "  registry list [--json]",
     "  registry eval <script.json> [--version v1] [--json]",
@@ -265,12 +291,53 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
       out(`  Output:     ${s.outputPath}`);
       out(`  Artifacts:  ${result.runDir}`);
     } else if (result.state.status === "awaiting_approval") {
-      out(`Run paused awaiting approval: ${result.runId} (re-run with --auto to auto-approve)`);
+      out(`Run paused awaiting approval: ${result.runId}`);
+      out(`  Resume with: bun run packages/factory/src/cli.ts resume ${result.runId}`);
+      out("  Or re-run with --auto to auto-approve.");
     } else {
       errOut(`Run failed (${result.runId}): ${result.state.error ?? "Unknown error"}`);
     }
 
-    return result.state.status === "completed" ? 0 : 1;
+    return result.state.status === "completed" || result.state.status === "awaiting_approval"
+      ? 0
+      : 1;
+  }
+
+  if (parsed.command === "resume") {
+    const engine = new MuzskaFactoryEngine({
+      workspaceRoot,
+      autoApprove: true,
+      onEvent: parsed.json
+        ? undefined
+        : (event) => {
+            if (event.type === "stage:start" && event.stage) {
+              out(`[factory] -> ${event.stage} (attempt ${event.attempt ?? 1})`);
+            } else if (event.type === "stage:complete" && event.stage) {
+              out(`[factory] OK ${event.stage} (${event.durationMs ?? 0}ms)`);
+            } else if (event.type === "stage:failed" && event.stage) {
+              errOut(`[factory] FAIL ${event.stage}: ${String(event.metadata?.error ?? "")}`);
+            }
+          },
+    });
+
+    try {
+      const result = await engine.resume(parsed.runId, { autoApprove: true });
+      if (parsed.json) {
+        out(JSON.stringify(result.state, null, 2));
+      } else if (result.state.status === "completed" && result.state.summary) {
+        const s = result.state.summary;
+        out("");
+        out(`Run resumed and completed: ${result.runId}`);
+        out(`  Output:     ${s.outputPath}`);
+        out(`  Artifacts:  ${result.runDir}`);
+      } else {
+        errOut(`Resume failed (${result.runId}): ${result.state.error ?? "Unknown error"}`);
+      }
+      return result.state.status === "completed" ? 0 : 1;
+    } catch (error) {
+      errOut(error instanceof Error ? error.message : String(error));
+      return 1;
+    }
   }
 
   if (parsed.command === "status") {

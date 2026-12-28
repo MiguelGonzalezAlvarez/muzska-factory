@@ -52,7 +52,13 @@ describe("Factory CLI", () => {
     });
   });
 
-  test("parses status and registry subcommands", () => {
+  test("parses resume, status, and registry subcommands (FAC-6)", () => {
+    expect(parseCliArgs(["resume", "run-123", "--json"])).toEqual({
+      command: "resume",
+      runId: "run-123",
+      json: true,
+    });
+
     expect(parseCliArgs(["status", "run-123", "--json"])).toEqual({
       command: "status",
       runId: "run-123",
@@ -92,6 +98,7 @@ describe("Factory CLI", () => {
   test("rejects invalid arguments cleanly", () => {
     expect(() => parseCliArgs(["produce"])).toThrow("Usage: produce");
     expect(() => parseCliArgs(["produce", "Test", "--type", "podcast"])).toThrow();
+    expect(() => parseCliArgs(["resume"])).toThrow("Usage: resume");
     expect(() => parseCliArgs(["status"])).toThrow("Usage: status");
     expect(() => parseCliArgs(["registry", "unknown"])).toThrow("Usage: registry");
     expect(() => parseCliArgs(["bogus"])).toThrow("Unknown command");
@@ -109,6 +116,7 @@ describe("Factory CLI", () => {
     });
     expect(helpCode).toBe(0);
     expect(lines.join("\n")).toContain("produce");
+    expect(lines.join("\n")).toContain("resume");
 
     const listLines: string[] = [];
     const listCode = await runCli(["registry", "list", "--json"], {

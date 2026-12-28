@@ -26,14 +26,17 @@ interface FirecrawlSearchResponse {
   data?: FirecrawlSearchItem[];
 }
 
-interface WikipediaSummaryResponse {
-  title?: string;
-  extract?: string;
-  description?: string;
-  content_urls?: {
-    desktop?: {
-      page?: string;
-    };
+interface MediaWikiQueryResponse {
+  query?: {
+    pages?: Record<
+      string,
+      {
+        pageid?: number;
+        title?: string;
+        extract?: string;
+        missing?: string;
+      }
+    >;
   };
 }
 
@@ -55,6 +58,41 @@ const MEDIA_TYPE_LABELS: Record<MediaType, { noun: string; plural: string; query
   },
 };
 
+const ENCYCLOPEDIC_LEAD_PATTERNS = [
+  /\bes un videojuego de\b/i,
+  /\bes una serie de\b/i,
+  /\bes una película de\b/i,
+  /\bdesarrollad[oa] por\b/i,
+  /\bdistribuid[oa] por\b/i,
+  /\bpublicad[oa] por\b/i,
+  /\bfue lanzad[oa] en\b/i,
+  /\btiene lugar en un mundo\b/i,
+  /\bis a \d{4} action role-playing video game\b/i,
+  /\bis a video game developed by\b/i,
+  /\bpublished by\b/i,
+];
+
+const CRITICISM_KEYWORDS =
+  /(crítica|critic|flaw|problem|fallo|bug|glitch|downgrade|polémic|controvers|mixt|mixed|repetit|irregul|recicl|pacing|ritmo|cámara|camera|hitbox|relleno|filler|decepcion|disappoint|quej|complain|worst|peor|weak|débil)/i;
+
+const REDEEMING_KEYWORDS =
+  /(elogio|prais|acclaim|aclamad|banda sonora|soundtrack|music|música|ambientación|atmosphere|art direction|dirección artística|destac|stood out|strength|punto fuerte|build variety|rejugabilidad|replay|actuación|performance|fotografía|cinematography|visuals|excelente|memorable)/i;
+
+export function isEncyclopedicLead(sentence: string): boolean {
+  return ENCYCLOPEDIC_LEAD_PATTERNS.some((pattern) => pattern.test(sentence));
+}
+
+export function sanitizeEncyclopedicText(text: string, fallback: string): string {
+  const cleaned = text
+    .replace(/\s+/g, " ")
+    .replace(/\[[^\]]*\]/g, "")
+    .trim();
+  if (!cleaned || isEncyclopedicLead(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
 function buildDefaultFootageQueries(title: string, mediaType: MediaType): string[] {
   const hint = MEDIA_TYPE_LABELS[mediaType].queryHint;
   if (mediaType === "videogame") {
@@ -64,6 +102,8 @@ function buildDefaultFootageQueries(title: string, mediaType: MediaType): string
       `${title} boss fight hitbox fail`,
       `${title} cutscene cringe dialogue`,
       `${title} graphics comparison downgrade`,
+      `${title} level design exploration showcase`,
+      `${title} soundtrack ost atmosphere`,
       `${title} ending credits review ${hint}`,
     ];
   }
@@ -74,6 +114,8 @@ function buildDefaultFootageQueries(title: string, mediaType: MediaType): string
       `${title} plot holes explained`,
       `${title} finale reaction breakdown`,
       `${title} cgi budget moments`,
+      `${title} best cinematography moments`,
+      `${title} soundtrack theme showcase`,
       `${title} cast interview hype ${hint}`,
     ];
   }
@@ -83,6 +125,8 @@ function buildDefaultFootageQueries(title: string, mediaType: MediaType): string
     `${title} plot holes scene breakdown`,
     `${title} villain monologue scene`,
     `${title} climax action sequence`,
+    `${title} best cinematography scenes`,
+    `${title} soundtrack score theme`,
     `${title} ending scene review ${hint}`,
   ];
 }
@@ -93,62 +137,83 @@ export function buildOfflineResearchDossier(title: string, mediaType: MediaType)
 
   const factsByType: Record<MediaType, string[]> = {
     videogame: [
-      `${title} llegó rodeado de una campaña de marketing que prometía revolucionar el género para siempre.`,
-      `El desarrollo de ${title} sufrió recortes visibles de dirección artística y reciclaje de escenarios en la segunda mitad.`,
-      "Su sistema de combate y progresión intenta contentar a todos los públicos a la vez y acaba frustrando tanto a veteranos como a novatos.",
-      "La comunidad recopiló decenas de fallos de colisión, hitboxes cuestionables y picos de dificultad artificial desde la semana de lanzamiento.",
-      `A pesar de sus tropiezos, ${title} conserva momentos puntuales de banda sonora y ambientación que muestran el juego que pudo haber sido.`,
+      `${title} aterrizó en las tiendas envuelto en una campaña de marketing que prometía cambiar el género para siempre.`,
+      "Su desarrollo arrastró cambios bruscos de dirección, iluminación recortada y escenarios cosidos con prisas en la recta final.",
+      "El sistema de progresión intenta contentar a públicos incompatibles y acaba desconcertando tanto a veteranos como a recién llegados.",
+      "Desde la semana de estreno la comunidad documentó colisiones caprichosas, picos de dificultad artificial y decisiones de equilibrio desconcertantes.",
+      "La recepción dividió a la parroquia entre defensores a capa y espada y jugadores que todavía recuerdan sus peores pasillos con escalofríos.",
     ],
     series: [
       `${title} se estrenó vendiéndose como el gran evento televisivo de la década con presupuesto mastodóntico.`,
-      "El ritmo de los episodios intermedios abusa del relleno para estirar una premisa que funcionaba mejor en la mitad de duración.",
-      "Varios arcos de personaje cambian de motivación de un capítulo a otro sin justificación narrativa coherente.",
-      "Los diálogos alternan frases pomposas con decisiones de guion que obligan a los protagonistas a perder media neurona por escena.",
-      "Su apartado técnico tiene picos espectaculares que contrastan con efectos y montajes resueltos con prisas.",
+      "El tramo intermedio de la temporada estira con relleno una premisa que pedía a gritos la mitad de episodios.",
+      "Varios arcos de personaje cambian de motivación entre capítulos sin una transición dramática que los sostenga.",
+      "Los diálogos alternan solemnidad teatral con decisiones tácticas que dejan en evidencia al guion en cada clímax.",
+      "La conversación semanal en redes terminó siendo más entretenida que el propio desenlace de la temporada.",
     ],
     movie: [
-      `${title} aterrizó en cartelera con tráilers épicos que básicamente enseñaban los tres únicos planos buenos del metraje.`,
-      "El primer acto plantea una premisa interesante que el segundo acto dinamita a base de conveniencias de guion.",
-      "El montaje en las escenas de acción abusa de cortes frenéticos que impiden distinguir quién está golpeando a quién.",
-      "El villano repite el manual clásico de explicar su plan maestro durante cinco minutos mientras nadie hace absolutamente nada.",
-      "El clímax depende de un giro predecible y de efectos digitales que envejecieron antes de salir del cine.",
+      `${title} llegó a cartelera con tráilers épicos que básicamente quemaron los tres únicos planos memorables del metraje.`,
+      "El primer acto plantea una idea con gancho que el segundo acto dinamita a base de conveniencias de guion.",
+      "Las secuencias de acción abusan del montaje picado hasta volver imposible seguir la geografía de la escena.",
+      "El antagonista recita su plan maestro con calma mientras los protagonistas se quedan mirando como estatuas.",
+      "El tercer acto fía toda la emoción a un giro previsible y a efectos digitales que cantan desde la primera fila.",
     ],
   };
 
   const flawsByType: Record<MediaType, string[]> = {
     videogame: [
-      "Diseño de niveles irregular que confunde cantidad de enemigos con dificultad bien diseñada.",
-      "Hitboxes y físicas caprichosas que castigan al jugador incluso cuando esquiva correctamente.",
-      "Cámara rebelde en espacios cerrados que se convierte en el verdadero jefe final.",
-      "Reciclaje descarado de jefes y animaciones con un simple cambio de color.",
-      "Curva de ritmo rota en el tramo final con tramos de puro relleno artificial.",
+      "Diseño de niveles irregular que confunde amontonar enemigos en pasillos estrechos con dificultad inteligente.",
+      "Hitboxes y físicas caprichosas que te castigan incluso cuando esquivas en el fotograma exacto.",
+      "Cámara rebelde en espacios cerrados que se convierte en el verdadero jefe secreto de la aventura.",
+      "Reciclaje descarado de jefes y animaciones cambiándoles únicamente la iluminación o el color del traje.",
+      "Curva de ritmo rota en la segunda mitad con tramos interminables de puro relleno artificial.",
+      "Interfaz y menús farragosos que parecen heredados de un prototipo sin terminar.",
     ],
     series: [
       "Síndrome del episodio de relleno donde no ocurre nada relevante hasta los últimos noventa segundos.",
-      "Personajes que toman la peor decisión posible solo para que el guion llegue al cliffhanger.",
-      "Exposición torpe donde los personajes se explican entre sí cosas que ya deberían saber.",
-      "Subir la épica musical al máximo para disimular que la escena no tiene tensión real.",
-      "Cierre de temporada diseñado más para vender la siguiente que para resolver la actual.",
+      "Personajes que eligen la peor opción posible únicamente para forzar el cliffhanger del cierre.",
+      "Exposición torpe en la que los protagonistas se explican mutuamente datos que ya conocen desde el piloto.",
+      "Música épica al máximo volumen para tapar que el conflicto dramático no tiene tensión real.",
+      "Final de temporada concebido más como anuncio de la siguiente tanda que como cierre satisfactorio.",
+      "Ritmo de montaje irregular que salta de tramas sin respirar ni rematar ninguna.",
     ],
     movie: [
-      "Guion escrito con piloto automático y conveniencias que insultan la memoria del espectador.",
-      "Ritmo descompensado entre una introducción eterna y un tercer acto resuelto a martillazos.",
-      "Humor forzado que rompe cualquier intento de construir tensión dramática.",
-      "CGI irregular en momentos clave que saca completamente de la inmersión.",
-      "Personajes secundarios planos que existen únicamente para soltar una frase graciosa y desaparecer.",
+      "Guion en piloto automático repleto de conveniencias que insultan la memoria del espectador.",
+      "Ritmo descompensado entre una presentación eterna y un tercer acto resuelto a martillazos.",
+      "Humor metido con calzador justo cuando la escena intentaba construir algo de tensión.",
+      "CGI irregular en planos clave que te saca de la película de un plumazo.",
+      "Secundarios de cartón que aparecen solo para soltar un chiste rápido y desaparecer del metraje.",
+      "Clímax ruidoso que confunde explosiones gigantes con peso emocional.",
+    ],
+  };
+
+  const redeemingByType: Record<MediaType, string[]> = {
+    videogame: [
+      `La banda sonora y varios rincones atmosféricos de ${title} destilan una melancolía genuina que recuerda la obra brillante que estuvo a punto de ser.`,
+      "La variedad de equipamiento, estilos de juego y experimentación en builds ofrece una libertad que muchos rivales modernos ni sueñan.",
+      "Cuando el diseño de escenarios acierta por fin con un refugio tranquilo o una vista panorámica, la dirección artística brilla de verdad.",
+    ],
+    series: [
+      `La fotografía y el diseño de producción de ${title} logran planos dignos de pantalla grande cuando el guion les deja respirar.`,
+      "Dos interpretaciones secundarias cargan con el peso dramático de la serie y consiguen vender incluso las líneas más torpes.",
+      "El tema principal de la banda sonora y la atmósfera de sus mejores episodios demuestran un oficio técnico innegable.",
+    ],
+    movie: [
+      `La partitura musical y el diseño sonoro de ${title} elevan varias secuencias muy por encima de lo que merecía el guion.`,
+      "El carisma de parte del reparto y un par de ideas visuales potentes en el primer acto hacen que no todo sea tiempo perdido.",
+      "La fotografía en los momentos pausados muestra destellos de personalidad antes de que el tercer acto se entregue al piloto automático.",
     ],
   };
 
   const controversies = [
-    `Promesas de lanzamiento de ${title} frente al resultado real que recibieron los fans el día uno.`,
-    `Debate interminable en foros y redes sobre si ${title} es una obra incomprendida o un desastre con buen envoltorio.`,
-    "Polémica por el contraste entre las notas infladas de cierta prensa especializada y la reacción real del público.",
+    `Choque frontal entre las promesas de presentación de ${title} y el acabado real que recibió el público el día uno.`,
+    `Debate eterno en foros y redes sobre si ${title} es una joya incomprendida o un experimento a medio cocer.`,
+    "Contraste bochornoso entre las notas infladas de parte de la prensa especializada y la reacción real de la comunidad.",
   ];
 
   const memes = [
     `"Esto en el tráiler se veía distinto" — clásico instantáneo de la comunidad de ${title}.`,
-    `"No es un bug, es una mecánica avanzada de inmersión".`,
-    `"Confía en el proceso, a partir de la hora catorce mejora (spoiler: no)".`,
+    '"No es un bug, es una mecánica avanzada de inmersión".',
+    '"Confía en el proceso, a partir de la hora catorce mejora (spoiler: no)".',
     `"El verdadero enemigo final de ${title} era el departamento de control de calidad".`,
   ];
 
@@ -157,11 +222,12 @@ export function buildOfflineResearchDossier(title: string, mediaType: MediaType)
     mediaType,
     collectedAt: new Date().toISOString(),
     sourceEngine: "offline-mock",
-    summary: `${title} es un ${label.noun} que generó expectativas desmedidas y una polarización brutal entre quienes defienden sus aciertos puntuales y quienes señalan sus costuras de diseño, ritmo y ejecución.`,
+    summary: `${title} prometió marcar época como ${label.noun} de referencia, pero dividió a la comunidad entre aciertos puntuales y costuras imposibles de ignorar.`,
     facts: factsByType[mediaType],
     flaws: flawsByType[mediaType],
     controversies,
     memes,
+    redeemingQualities: redeemingByType[mediaType],
     footageQueries: buildDefaultFootageQueries(title, mediaType),
     sources: [
       {
@@ -196,10 +262,67 @@ async function fetchWithTimeout(
 function extractSentences(text: string, maxCount: number): string[] {
   return text
     .replace(/\s+/g, " ")
+    .replace(/\[[^\]]*\]/g, "")
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 25 && s.length <= 280)
+    .filter((s) => s.length >= 28 && s.length <= 260 && !isEncyclopedicLead(s))
     .slice(0, maxCount);
+}
+
+interface ParsedWikiSections {
+  lead: string;
+  gameplayOrPlot: string;
+  development: string;
+  reception: string;
+  other: string;
+}
+
+export function parseWikipediaSections(extract: string): ParsedWikiSections {
+  const sections: ParsedWikiSections = {
+    lead: "",
+    gameplayOrPlot: "",
+    development: "",
+    reception: "",
+    other: "",
+  };
+
+  const parts = extract.split(/\n==+\s*([^=\n]+?)\s*==+\n/g);
+  sections.lead = (parts[0] ?? "").trim();
+
+  for (let i = 1; i < parts.length; i += 2) {
+    const heading = (parts[i] ?? "").toLowerCase();
+    const body = (parts[i + 1] ?? "").trim();
+    if (!body) continue;
+
+    if (/(recepci|crítica|reception|criticism|polémic|controvers|legacy|legado)/i.test(heading)) {
+      sections.reception += `\n${body}`;
+    } else if (
+      /(desarroll|producci|development|production|marketing|lanzamiento|release)/i.test(heading)
+    ) {
+      sections.development += `\n${body}`;
+    } else if (
+      /(jugabil|mecánic|sinopsis|trama|argumento|gameplay|plot|story|premise)/i.test(heading)
+    ) {
+      sections.gameplayOrPlot += `\n${body}`;
+    } else {
+      sections.other += `\n${body}`;
+    }
+  }
+
+  return sections;
+}
+
+function dedupeStrings(items: string[], maxCount: number): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of items) {
+    const normalized = item.trim().toLowerCase();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(item.trim());
+    if (result.length >= maxCount) break;
+  }
+  return result;
 }
 
 export class FirecrawlResearchAdapter {
@@ -273,6 +396,8 @@ export class FirecrawlResearchAdapter {
       const baseline = buildOfflineResearchDossier(title, mediaType);
       const sources: ResearchSource[] = [];
       const extractedFacts: string[] = [];
+      const extractedFlaws: string[] = [];
+      const extractedRedeeming: string[] = [];
 
       for (const item of items) {
         if (item.url) {
@@ -288,19 +413,33 @@ export class FirecrawlResearchAdapter {
           }
         }
         const rawText = [item.description, item.markdown].filter(Boolean).join(" ");
-        extractedFacts.push(...extractSentences(rawText, 2));
+        for (const sentence of extractSentences(rawText, 6)) {
+          if (CRITICISM_KEYWORDS.test(sentence)) {
+            extractedFlaws.push(sentence);
+          } else if (REDEEMING_KEYWORDS.test(sentence)) {
+            extractedRedeeming.push(sentence);
+          } else {
+            extractedFacts.push(sentence);
+          }
+        }
       }
 
-      const uniqueFacts = Array.from(new Set([...extractedFacts, ...baseline.facts])).slice(0, 7);
-      const summary =
-        extractedFacts[0] && extractedFacts[0].length > 40 ? extractedFacts[0] : baseline.summary;
+      const facts = dedupeStrings([...extractedFacts, ...baseline.facts], 7);
+      const flaws = dedupeStrings([...extractedFlaws, ...baseline.flaws], 7);
+      const redeemingQualities = dedupeStrings(
+        [...extractedRedeeming, ...baseline.redeemingQualities],
+        4,
+      );
+      const summary = sanitizeEncyclopedicText(extractedFacts[0] ?? "", baseline.summary);
 
       return ResearchDossierSchema.parse({
         ...baseline,
         collectedAt: new Date().toISOString(),
         sourceEngine: "firecrawl",
         summary,
-        facts: uniqueFacts.length > 0 ? uniqueFacts : baseline.facts,
+        facts,
+        flaws,
+        redeemingQualities,
         sources: sources.length > 0 ? sources : baseline.sources,
       });
     } catch {
@@ -309,17 +448,25 @@ export class FirecrawlResearchAdapter {
   }
 
   private async tryWikipedia(title: string, mediaType: MediaType): Promise<ResearchDossier | null> {
-    const encoded = encodeURIComponent(title.trim().replace(/\s+/g, "_"));
+    const encoded = encodeURIComponent(title.trim());
     const endpoints = [
-      `https://es.wikipedia.org/api/rest_v1/page/summary/${encoded}`,
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encoded}`,
+      {
+        lang: "es",
+        apiUrl: `https://es.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&titles=${encoded}`,
+        pageBase: "https://es.wikipedia.org/wiki/",
+      },
+      {
+        lang: "en",
+        apiUrl: `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&titles=${encoded}`,
+        pageBase: "https://en.wikipedia.org/wiki/",
+      },
     ];
 
-    for (const url of endpoints) {
+    for (const ep of endpoints) {
       try {
         const response = await fetchWithTimeout(
           this.fetchImpl,
-          url,
+          ep.apiUrl,
           {
             method: "GET",
             headers: {
@@ -335,26 +482,58 @@ export class FirecrawlResearchAdapter {
           continue;
         }
 
-        const data = (await response.json()) as WikipediaSummaryResponse;
-        if (!data.extract || data.extract.trim().length < 30) {
+        const data = (await response.json()) as MediaWikiQueryResponse;
+        const pages = data.query?.pages ? Object.values(data.query.pages) : [];
+        const page = pages.find((p) => p.extract && p.extract.trim().length >= 80 && !p.missing);
+        if (!page?.extract) {
           continue;
         }
 
         const baseline = buildOfflineResearchDossier(title, mediaType);
-        const wikiSentences = extractSentences(data.extract, 4);
-        const pageUrl = data.content_urls?.desktop?.page ?? url;
+        const sections = parseWikipediaSections(page.extract);
+
+        const devFacts = extractSentences(sections.development, 3);
+        const gameplayFacts = extractSentences(sections.gameplayOrPlot, 3);
+        const leadSafeFacts = extractSentences(sections.lead, 2);
+
+        const receptionSentences = extractSentences(
+          `${sections.reception}\n${sections.development}`,
+          12,
+        );
+        const extractedFlaws = receptionSentences.filter((s) => CRITICISM_KEYWORDS.test(s));
+        const extractedRedeeming = receptionSentences.filter(
+          (s) => REDEEMING_KEYWORDS.test(s) && !CRITICISM_KEYWORDS.test(s),
+        );
+
+        const facts = dedupeStrings(
+          [...devFacts, ...gameplayFacts, ...leadSafeFacts, ...baseline.facts],
+          7,
+        );
+        const flaws = dedupeStrings([...extractedFlaws, ...baseline.flaws], 7);
+        const redeemingQualities = dedupeStrings(
+          [...extractedRedeeming, ...baseline.redeemingQualities],
+          4,
+        );
+
+        const safeSummary = sanitizeEncyclopedicText(
+          leadSafeFacts[0] ?? devFacts[0] ?? "",
+          baseline.summary,
+        );
+        const pageSlug = encodeURIComponent((page.title ?? title).replace(/\s+/g, "_"));
 
         return ResearchDossierSchema.parse({
           ...baseline,
           collectedAt: new Date().toISOString(),
           sourceEngine: "wikipedia-fallback",
-          summary: data.extract.trim(),
-          facts: Array.from(new Set([...wikiSentences, ...baseline.facts])).slice(0, 7),
+          summary: safeSummary,
+          facts,
+          flaws,
+          redeemingQualities,
           sources: [
             {
-              title: `${data.title ?? title} — Wikipedia`,
-              url: pageUrl,
-              snippet: data.description ?? wikiSentences[0],
+              title: `${page.title ?? title} — Wikipedia (${ep.lang})`,
+              url: `${ep.pageBase}${pageSlug}`,
+              snippet: safeSummary.slice(0, 220),
             },
             ...baseline.sources.slice(1),
           ],

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MediaEngineBridge } from "../src/adapters/media-bridge.ts";
+import { MediaEngineBridge, RenderTimeoutError } from "../src/adapters/media-bridge.ts";
 import {
   FACTORY_STAGES,
   MuzskaFactoryEngine,
@@ -125,24 +125,83 @@ describe("MuzskaFactoryEngine", () => {
     );
   });
 
-  test("pauses at human-in-the-loop approval gate when autoApprove is false", async () => {
+  test("does NOT retry deterministic RenderTimeoutError (FAC-2)", async () => {
     const ws = createTempWorkspace();
+    let runnerCalls = 0;
+
+    const timeoutBridge = new MediaEngineBridge({
+      mediaEngineDir: join(ws, "services/media-engine"),
+      runner: async () => {
+        runnerCalls += 1;
+        throw new RenderTimeoutError("Subprocess timed out after 900000ms");
+      },
+    });
+
     const engine = new MuzskaFactoryEngine({
       workspaceRoot: ws,
-      autoApprove: false,
+      autoApprove: true,
+      maxRetries: 2,
+      retryDelayMs: 5,
+      mediaBridge: timeoutBridge,
     });
 
     const result = await engine.run({
+      title: "Elden Ring",
+      mediaType: "videogame",
+      dryRun: true,
+      autoApprove: true,
+    });
+
+    expect(result.state.status).toBe("failed");
+    expect(runnerCalls).toBe(1);
+    expect(result.state.stages.VideoRender.attempts).toBe(1);
+    expect(result.events.some((e) => e.type === "stage:retry" && e.stage === "VideoRender")).toBe(
+      false,
+    );
+  });
+
+  test("pauses at approval gate and completes cleanly via engine.resume(runId) without re-running upstream stages (FAC-6)", async () => {
+    const ws = createTempWorkspace();
+    const mockBridge = new MediaEngineBridge({
+      mediaEngineDir: join(ws, "services/media-engine"),
+      runner: async (cmd) => {
+        const outPath = cmd[cmd.indexOf("--output") + 1];
+        if (!outPath) throw new Error("Missing --output argument");
+        writeFileSync(outPath, "resumed-video", "utf8");
+        return { exitCode: 0, stdout: '{"durationSeconds": 14.2}', stderr: "" };
+      },
+    });
+
+    const engine = new MuzskaFactoryEngine({
+      workspaceRoot: ws,
+      autoApprove: false,
+      mediaBridge: mockBridge,
+    });
+
+    const paused = await engine.run({
       title: "Starfield",
       mediaType: "videogame",
       dryRun: true,
       autoApprove: false,
     });
 
-    expect(result.state.status).toBe("awaiting_approval");
-    expect(result.state.stages.ChampionChallengerEval.status).toBe("completed");
-    expect(result.state.stages.AssetProduction.status).toBe("awaiting_approval");
-    expect(result.state.stages.VideoRender.status).toBe("pending");
+    expect(paused.state.status).toBe("awaiting_approval");
+    expect(paused.state.stages.ChampionChallengerEval.status).toBe("completed");
+    expect(paused.state.stages.AssetProduction.status).toBe("awaiting_approval");
+    expect(paused.state.stages.VideoRender.status).toBe("pending");
+
+    const resumed = await engine.resume(paused.runId, { autoApprove: true });
+    expect(resumed.state.status).toBe("completed");
+    expect(resumed.state.summary?.qaPassed).toBe(true);
+    // Upstream stages were NOT re-run during resume
+    expect(resumed.events.some((e) => e.stage === "DeepResearch")).toBe(false);
+    expect(resumed.events.some((e) => e.stage === "ScriptGeneration")).toBe(false);
+    expect(
+      resumed.events.some((e) => e.stage === "AssetProduction" && e.type === "stage:complete"),
+    ).toBe(true);
+    expect(
+      resumed.events.some((e) => e.stage === "VideoRender" && e.type === "stage:complete"),
+    ).toBe(true);
   });
 
   test("fails cleanly when human approval handler rejects the gate", async () => {
