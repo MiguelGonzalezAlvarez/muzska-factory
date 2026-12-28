@@ -167,4 +167,81 @@ describe("Muzska Fidelity Evaluator", () => {
       blended.dimensions.sarcasmAndContrast.notes.some((n) => n.includes("LLM judge score=0.600")),
     ).toBe(true);
   });
+
+  it("REG2-1: fails hard gates when a series script leaks videogame vocabulary (>= 3 leaks)", () => {
+    const seriesScript = buildTestScript({
+      title: "The Witcher",
+      mediaType: "series",
+      narrationStyle: "muzska",
+    });
+    const firstScene = seriesScript.acts[0]?.scenes[0];
+    if (firstScene) {
+      firstScene.narration = `${firstScene.narration} Esta serie fue diseñada para ser jugada con parche día uno, ediciones coleccionista y un DLC de pago completo sin control de calidad.`;
+    }
+
+    const scorecard = evaluateScript(seriesScript, { styleDna });
+    expect(scorecard.passedHardGates).toBe(false);
+    expect(
+      scorecard.hardGateFailures.some((f) => f.includes("Media-type coherence hard gate failed")),
+    ).toBe(true);
+    expect(
+      scorecard.dimensions.antiSlopPenalty.notes.some((n) =>
+        n.includes("videogame vocabulary leak"),
+      ),
+    ).toBe(true);
+  });
+
+  it("REG2-2: fails hard gates on Wikipedia disambiguation text", () => {
+    const disambigScript = buildTestScript({
+      title: "The Witcher",
+      mediaType: "series",
+      narrationStyle: "muzska",
+    });
+    const secondScene = disambigScript.acts[1]?.scenes[0];
+    if (secondScene) {
+      secondScene.narration = `${secondScene.narration} The Witcher puede hacer referencia a uno de los siguientes artículos en la enciclopedia.`;
+    }
+
+    const scorecard = evaluateScript(disambigScript, { styleDna });
+    expect(scorecard.passedHardGates).toBe(false);
+    expect(
+      scorecard.hardGateFailures.some((f) =>
+        f.includes("Wikipedia disambiguation hard gate failed"),
+      ),
+    ).toBe(true);
+  });
+
+  it("REG2-3: scopes Dark Souls benchmark to videogames and rewards TV/cinema benchmarks for series/movie", () => {
+    const baseSeries = buildTestScript({
+      title: "The Witcher",
+      mediaType: "series",
+      narrationStyle: "dry",
+    });
+    const seriesWithDarkSouls = structuredClone(baseSeries);
+    const seriesWithTvBenchmarks = structuredClone(baseSeries);
+
+    for (const act of seriesWithDarkSouls.acts) {
+      for (const scene of act.scenes) {
+        scene.narration = `${scene.narration} Comparado con Dark Souls y FromSoftware.`;
+      }
+    }
+    for (const act of seriesWithTvBenchmarks.acts) {
+      for (const scene of act.scenes) {
+        scene.narration = `${scene.narration} Comparado con Breaking Bad, Chernobyl y Los Soprano.`;
+      }
+    }
+
+    const baseCard = evaluateScript(baseSeries, { styleDna });
+    const darkSoulsCard = evaluateScript(seriesWithDarkSouls, { styleDna });
+    const tvBenchCard = evaluateScript(seriesWithTvBenchmarks, { styleDna });
+
+    // Dark Souls must NOT award hyperbole bonus points on a series script
+    expect(darkSoulsCard.dimensions.sarcasmAndContrast.score).toBe(
+      baseCard.dimensions.sarcasmAndContrast.score,
+    );
+    // TV benchmarks MUST award hyperbole bonus points on a series script
+    expect(tvBenchCard.dimensions.sarcasmAndContrast.score).toBeGreaterThan(
+      baseCard.dimensions.sarcasmAndContrast.score,
+    );
+  });
 });

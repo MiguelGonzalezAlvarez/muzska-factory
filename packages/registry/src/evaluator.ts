@@ -4,6 +4,7 @@ import {
   type EvalScorecard,
   EvalScorecardSchema,
   MIN_PRODUCTION_DURATION_SECONDS,
+  type MediaType,
   type MuzskaStyleDNA,
   type ScriptDocument,
   type ScriptScene,
@@ -52,6 +53,13 @@ const DEFAULT_FORBIDDEN_CLICHES = [
   "delve into",
 ];
 
+const WIKIPEDIA_DISAMBIGUATION_PATTERNS = [
+  "puede hacer referencia a",
+  "may refer to",
+  "uno de los siguientes artículos",
+  "desambiguación",
+];
+
 const ENCYCLOPEDIC_SLOP_PATTERNS = [
   "es un videojuego de",
   "desarrollado por",
@@ -61,6 +69,33 @@ const ENCYCLOPEDIC_SLOP_PATTERNS = [
   "es una película de",
   "es una serie de",
 ];
+
+const VIDEOGAME_LEAK_PHRASES = [
+  "ser jugada",
+  "gameplay",
+  "parche día uno",
+  "beta de pago",
+  "ediciones coleccionista",
+  "no es un bug",
+  "ventana de devolución",
+  "reembolso",
+  "hitboxes",
+  "framerate",
+  "seis clics",
+  "control de calidad",
+];
+
+const MEDIA_TYPE_FORBIDDEN_LEAKS: Record<MediaType, string[]> = {
+  videogame: [],
+  series: VIDEOGAME_LEAK_PHRASES,
+  movie: VIDEOGAME_LEAK_PHRASES,
+};
+
+const MEDIA_TYPE_BENCHMARK_MARKERS: Record<MediaType, string[]> = {
+  videogame: ["dark souls", "fromsoftware", "bloodborne"],
+  series: ["breaking bad", "chernobyl", "los soprano", "juego de tronos"],
+  movie: ["el señor de los anillos", "mad max", "blade runner"],
+};
 
 const SARCASM_AND_IRONY_MARKERS = [
   "claro que sí",
@@ -102,8 +137,6 @@ const HYPERBOLE_AND_CASTILIAN_PUNCH = [
   "coñazo",
   "muy buenas, rusos",
   "poniendo a parir",
-  "dark souls",
-  "fromsoftware",
   "pasillo gris",
   "pulgares anestesiados",
   "lunes a las ocho",
@@ -313,12 +346,18 @@ function scoreDurationCompliance(
   };
 }
 
-function scoreSarcasmAndContrast(fullNarration: string, wordCount: number): EvalDimensionScore {
+function scoreSarcasmAndContrast(
+  fullNarration: string,
+  wordCount: number,
+  mediaType: MediaType,
+): EvalDimensionScore {
   const normalized = normalizeForSearch(fullNarration);
   const perThousandScale = Math.max(wordCount / 1000, 0.25);
 
   const sarcasmHits = countPatternMatches(normalized, SARCASM_AND_IRONY_MARKERS);
-  const hyperboleHits = countPatternMatches(normalized, HYPERBOLE_AND_CASTILIAN_PUNCH);
+  const hyperboleHits =
+    countPatternMatches(normalized, HYPERBOLE_AND_CASTILIAN_PUNCH) +
+    countPatternMatches(normalized, MEDIA_TYPE_BENCHMARK_MARKERS[mediaType]);
   const contrastHits = countPatternMatches(normalized, COMEDIC_CONTRAST_MARKERS);
   const callbackHits = countPatternMatches(normalized, SELF_DEPRECATION_AND_CALLBACKS);
   const questionHits = (fullNarration.match(/\?/g) ?? []).length;
@@ -530,6 +569,7 @@ function scoreVisualCueDensity(
 function scoreAntiSlop(
   fullNarration: string,
   repetition: RepetitionStats,
+  mediaType: MediaType,
   styleDna?: MuzskaStyleDNA,
 ): { dimension: EvalDimensionScore; failures: string[] } {
   const normalized = normalizeForSearch(fullNarration);
@@ -551,6 +591,16 @@ function scoreAntiSlop(
     }
   }
 
+  const matchedDisambiguation: string[] = [];
+  let disambiguationHits = 0;
+  for (const pattern of WIKIPEDIA_DISAMBIGUATION_PATTERNS) {
+    const hits = countPatternMatches(normalized, [pattern]);
+    if (hits > 0) {
+      disambiguationHits += hits;
+      matchedDisambiguation.push(`"${pattern}" (x${hits})`);
+    }
+  }
+
   const matchedEncyclopedic: string[] = [];
   let encyclopedicHits = 0;
   for (const pattern of ENCYCLOPEDIC_SLOP_PATTERNS) {
@@ -561,17 +611,61 @@ function scoreAntiSlop(
     }
   }
 
+  const matchedMediaLeaks: string[] = [];
+  let mediaTypeLeakCount = 0;
+  for (const leak of MEDIA_TYPE_FORBIDDEN_LEAKS[mediaType]) {
+    const hits = countPatternMatches(normalized, [leak]);
+    if (hits > 0) {
+      mediaTypeLeakCount += hits;
+      matchedMediaLeaks.push(`"${leak}" (x${hits})`);
+    }
+  }
+  if (mediaType !== "videogame") {
+    const dlcMatches = normalized.match(/\bdlc\b/g);
+    if (dlcMatches && dlcMatches.length > 0) {
+      mediaTypeLeakCount += dlcMatches.length;
+      matchedMediaLeaks.push(`"dlc" (x${dlcMatches.length})`);
+    }
+  }
+
   const notes: string[] = [];
   const failures: string[] = [];
-  let penalty = clicheHits * 0.2 + encyclopedicHits * 0.25;
+  let penalty =
+    clicheHits * 0.2 +
+    disambiguationHits * 0.35 +
+    encyclopedicHits * 0.25 +
+    mediaTypeLeakCount * 0.15;
 
   if (matchedCliches.length > 0) {
     notes.push(`Detected ${clicheHits} AI slop cliché(s): ${matchedCliches.join(", ")}.`);
+  }
+  if (matchedDisambiguation.length > 0) {
+    notes.push(
+      `Detected ${disambiguationHits} Wikipedia disambiguation leak(s): ${matchedDisambiguation.join(", ")}.`,
+    );
+    failures.push(
+      `Wikipedia disambiguation hard gate failed: ${matchedDisambiguation.join(", ")}.`,
+    );
   }
   if (matchedEncyclopedic.length > 0) {
     notes.push(
       `Detected ${encyclopedicHits} Wikipedia/encyclopedic slop pattern(s): ${matchedEncyclopedic.join(", ")}.`,
     );
+    if (encyclopedicHits >= 2) {
+      failures.push(
+        `Encyclopedic slop hard gate failed: ${encyclopedicHits} Wikipedia-lead pattern(s) detected (>= 2).`,
+      );
+    }
+  }
+  if (matchedMediaLeaks.length > 0) {
+    notes.push(
+      `Detected ${mediaTypeLeakCount} videogame vocabulary leak(s) in ${mediaType} script: ${matchedMediaLeaks.join(", ")}.`,
+    );
+    if (mediaTypeLeakCount >= 3) {
+      failures.push(
+        `Media-type coherence hard gate failed: ${mediaTypeLeakCount} videogame leak(s) in ${mediaType} script (${matchedMediaLeaks.join(", ")}).`,
+      );
+    }
   }
 
   if (repetition.duplicateSentences > 0) {
@@ -653,14 +747,18 @@ export function evaluateScript(
   );
   hardGateFailures.push(...durationResult.failures);
 
-  const sarcasmAndContrast = scoreSarcasmAndContrast(fullNarration, script.totalWordCount);
+  const sarcasmAndContrast = scoreSarcasmAndContrast(
+    fullNarration,
+    script.totalWordCount,
+    script.mediaType,
+  );
   const structuralFidelity = scoreStructuralFidelity(script, styleDna);
   const visualResult = scoreVisualCueDensity(
     scenes,
     script.totalEstimatedSeconds,
     maxVisualCueIntervalSeconds,
   );
-  const antiSlopResult = scoreAntiSlop(fullNarration, repetition, styleDna);
+  const antiSlopResult = scoreAntiSlop(fullNarration, repetition, script.mediaType, styleDna);
   hardGateFailures.push(...antiSlopResult.failures);
 
   const compositeScore = round4(

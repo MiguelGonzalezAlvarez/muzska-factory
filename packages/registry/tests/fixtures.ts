@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  type MediaType,
   type MuzskaStyleDNA,
   MuzskaStyleDNASchema,
   type ScriptAct,
@@ -219,6 +220,7 @@ const REPEATED_PARAGRAPH =
 export interface BuildScriptOptions {
   jobId?: string;
   title?: string;
+  mediaType?: MediaType;
   styleVersion?: string;
   scenesPerAct?: number;
   secondsPerScene?: number;
@@ -391,7 +393,7 @@ export function buildTestScript(options: BuildScriptOptions = {}): ScriptDocumen
   return {
     jobId: options.jobId ?? "job-test-01",
     title: options.title ?? "Dark Souls II",
-    mediaType: "videogame",
+    mediaType: options.mediaType ?? "videogame",
     styleVersion: options.styleVersion ?? "v1",
     generatedAt: new Date().toISOString(),
     totalWordCount,
