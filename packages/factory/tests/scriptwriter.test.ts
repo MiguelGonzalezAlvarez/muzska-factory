@@ -83,10 +83,29 @@ describe("MuzskaScriptwriter", () => {
       expect(scene.ttsNarration).not.toContain("¿");
     }
 
-    // High-impact scenes use explosive Muzska89 SFX cues ("explosion", "flash-boom")
+    // High-impact scenes use explosive Muzska89 SFX cues ("explosion", "flash-boom", "smpte-beep")
     const sfxSet = new Set(allScenes.map((s) => s.sfxCue));
     expect(sfxSet.has("explosion")).toBe(true);
     expect(sfxSet.has("flash-boom")).toBe(true);
+    expect(sfxSet.has("smpte-beep")).toBe(true);
+
+    // v4 Muzska89 VFX & Transitions: transitionIn and visualEffect populated with full palette
+    const transitions = new Set(allScenes.map((s) => s.transitionIn));
+    const effects = new Set(allScenes.map((s) => s.visualEffect));
+    expect(transitions.has("smpte-cut")).toBe(true);
+    expect(transitions.has("static-glitch")).toBe(true);
+    expect(transitions.has("flash-white")).toBe(true);
+    expect(transitions.has("whip-pan")).toBe(true);
+    expect(effects.has("explosion")).toBe(true);
+    expect(effects.has("rage-red")).toBe(true);
+    expect(effects.has("bw-zoom")).toBe(true);
+
+    // v4 Authenticity: includes deadpan mock-dialogues (—) and kills polite essay syllabus phrases
+    expect(allScenes.some((s) => s.narration.includes("—"))).toBe(true);
+    expect(fullNarration).not.toContain("domingo tranquilo");
+    expect(fullNarration).not.toContain("paso por paso");
+    expect(fullNarration).not.toContain("juicio final de este viaje");
+    expect(fullNarration).not.toContain("fíjate además");
 
     // Verify compatibility with @muzska/registry evaluator
     const scorecard = evaluateScript(script, {

@@ -110,6 +110,8 @@ export function buildMediaManifest(
       visualCue: scene.visualCue,
       bRollQuery: scene.bRollQuery,
       sfxCue: scene.sfxCue,
+      ...(scene.transitionIn ? { transitionIn: scene.transitionIn } : {}),
+      ...(scene.visualEffect ? { visualEffect: scene.visualEffect } : {}),
       hyperFrameOverlay: scene.hyperFrameOverlay,
     })),
   );

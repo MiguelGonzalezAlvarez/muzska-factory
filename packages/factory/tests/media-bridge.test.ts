@@ -94,6 +94,10 @@ describe("MediaEngineBridge", () => {
     expect(manifest.voiceover.maxPauseMs).toBeGreaterThanOrEqual(550);
     expect(manifest.scenes[0]?.ttsNarration).toBeDefined();
     expect(manifest.scenes[0]?.ttsNarration).not.toContain("¡");
+    expect(manifest.scenes[0]?.transitionIn).toBe("hard-cut");
+    expect(manifest.scenes[0]?.visualEffect).toBe("bw-zoom");
+    expect(manifest.scenes[1]?.transitionIn).toBe("flash-white");
+    expect(manifest.scenes[1]?.visualEffect).toBe("explosion");
 
     // Opt-in captions enabled explicitly
     const captionedManifest = buildMediaManifest(

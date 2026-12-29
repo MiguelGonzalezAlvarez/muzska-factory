@@ -54,6 +54,7 @@ const SINGLE_WORD_LOANWORDS: Array<[RegExp, string]> = [
   [/\bOsaka\b/gi, "Ósaka"],
   [/\bNetflix\b/gi, "Nétfliks"],
   [/\bPowerPoint\b/gi, "Páuer Póint"],
+  [/\bSeat\b/g, "Séat"],
 ];
 
 const ACRONYM_MAP: Array<[RegExp, string]> = [
@@ -64,6 +65,7 @@ const ACRONYM_MAP: Array<[RegExp, string]> = [
   [/\bDLCs\b/g, "de-ele-cés"],
   [/\bDLC\b/g, "de-ele-cé"],
   [/\bFPS\b/g, "efe-pe-éses"],
+  [/\bPSP\b/g, "pe-ese-pé"],
   [/\bUX\b/g, "u-équis"],
   [/\bIA\b/g, "i-á"],
   [/\bUI\b/g, "u-í"],
@@ -209,7 +211,8 @@ function convertYearsAndNumbers(text: string): string {
 }
 
 export function toSpanishPhonetic(text: string): string {
-  let result = text.replace(/[¡¿]/g, "");
+  // Strip inverted punctuation and guillemets; turn mock-dialogue em-dashes into clean TTS pauses
+  let result = text.replace(/[¡¿«»]/g, "").replace(/\s*—\s*/g, "... ");
 
   for (const [pattern, replacement] of MULTI_WORD_LOANWORDS) {
     result = result.replace(pattern, replacement);
