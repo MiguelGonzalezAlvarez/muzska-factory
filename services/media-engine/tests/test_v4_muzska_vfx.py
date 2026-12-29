@@ -108,7 +108,7 @@ def test_v4_transition_and_vfx_resolution() -> None:
     assert resolve_visual_effect(s1) is VisualEffect.EXPLOSION
     assert resolve_transition_in(0, s1, None, VisualEffect.EXPLOSION) is TransitionType.HARD_CUT
     assert resolve_visual_effect(s2) is VisualEffect.BW_ZOOM
-    assert resolve_transition_in(1, s2, s1, VisualEffect.BW_ZOOM) is TransitionType.SMPTE_CUT
+    assert resolve_transition_in(1, s2, s1, VisualEffect.BW_ZOOM) is TransitionType.HARD_CUT
 
 
 def test_v4_real_ffmpeg_render_all_transitions_and_vfx_zero_captions(tmp_path: Path) -> None:

@@ -47,10 +47,10 @@ class PauseRemover:
         *,
         margin_seconds: float = 0.22,
         silence_threshold: float = 0.025,
-        max_pause_ms: int = 550,
+        max_pause_ms: int = 2500,
         prefer_ffmpeg: bool = False,
     ) -> PauseRemovalResult:
-        """Trim overly long dead air while preserving natural human breaths & comedic pauses."""
+        """Trim dead air longer than `max_pause_ms` while preserving comedic beats (up to 2.5s+)."""
         input_path = input_path.resolve()
         output_path = output_path.resolve()
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,10 +58,12 @@ class PauseRemover:
             raise FileNotFoundError(f"Input media not found: {input_path}")
 
         original_dur = probe_audio_duration(input_path)
-        effective_margin = max(0.18, margin_seconds)
+        effective_margin = max(0.22, margin_seconds)
         effective_threshold = min(silence_threshold, 0.03)
 
-        if not prefer_ffmpeg and self.auto_editor_bin:
+        # When max_pause_ms >= 1500ms (Muzska comedic dead-air preservation), use FFmpeg
+        # silenceremove with stop_duration=max_pause_ms so beats up to 2.5s survive intact.
+        if not prefer_ffmpeg and self.auto_editor_bin and max_pause_ms < 1500:
             try:
                 return self._run_auto_editor(
                     input_path,
@@ -120,14 +122,14 @@ class PauseRemover:
         *,
         original_dur: float,
         silence_threshold: float,
-        max_pause_ms: int = 550,
+        max_pause_ms: int = 2500,
     ) -> PauseRemovalResult:
         threshold_db = -38 if silence_threshold <= 0.03 else -32
-        keep_pause_s = max(0.35, min(1.0, max_pause_ms / 1000.0))
+        keep_pause_s = max(0.35, min(4.5, max_pause_ms / 1000.0))
         audio_filter = (
             f"silenceremove=start_periods=1:start_duration=0.05:start_threshold={threshold_db}dB:"
             f"stop_periods=-1:stop_duration={keep_pause_s:.2f}:stop_threshold={threshold_db}dB:"
-            f"stop_silence={min(0.45, keep_pause_s):.2f}"
+            f"stop_silence={min(keep_pause_s, 1.5):.2f}"
         )
         cmd = [
             self.ffmpeg_bin,

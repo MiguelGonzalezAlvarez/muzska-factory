@@ -29,7 +29,19 @@ SUPPORTED_SFX_CUES: tuple[str, ...] = (
     "explosion",
     "flash-boom",
     "smpte-beep",
+    "censor-beep",
     "static-zap",
+)
+
+SUPPORTED_MUSIC_MOODS: tuple[str, ...] = (
+    "epic-brass",
+    "salsa-ironic",
+    "swing-jazz",
+    "chiptune-arcade",
+    "piano-melancholic",
+    "synth-funk",
+    "metal-roast",
+    "dead-air",
 )
 
 
@@ -37,13 +49,15 @@ def normalize_sfx_name(cue: str) -> str:
     """Normalize cue identifiers (underscores, whitespace, casing) to canonical kebab-case."""
     cleaned = cue.strip().lower().replace("_", "-").replace(" ", "-")
     aliases = {
+        "censor-beep": "censor-beep",
+        "censor": "censor-beep",
         "explosion": "explosion",
         "explos": "explosion",
         "flash-boom": "flash-boom",
         "flash": "flash-boom",
         "smpte-beep": "smpte-beep",
         "smpte": "smpte-beep",
-        "beep": "smpte-beep",
+        "beep": "censor-beep",
         "static-zap": "static-zap",
         "static": "static-zap",
         "zap": "static-zap",
@@ -239,6 +253,15 @@ def synthesize_sfx_cue(cue: str, output_path: Path) -> Path:
             shock = 0.85 * lp * math.exp(-t * 3.2)
             samples.append(math.tanh((0.85 * sub + flash_ping + shock) * 1.4))
 
+    elif canonical == "censor-beep":
+        # Audio-only 1000 Hz broadcast censorship bleep (~0.28s, zero SMPTE color bars).
+        dur = 0.28
+        n = int(SAMPLE_RATE * dur)
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            env = min(1.0, t / 0.003) * min(1.0, max(0.0, (dur - t) / 0.005))
+            samples.append(0.62 * env * math.sin(2.0 * math.pi * 1000.0 * t))
+
     elif canonical == "smpte-beep":
         # Classic 1000 Hz TV color-bar censorship / hard-cut beep (~0.40s).
         dur = 0.40
@@ -350,5 +373,160 @@ def generate_background_music(
             pad += weight * math.sin(2.0 * math.pi * f * t)
 
         samples.append(0.32 * pad * beat_pulse * (0.65 + 0.35 * bar_env) * loop_env)
+
+    return _write_stereo_wav(output_path, samples)
+
+
+def normalize_music_mood(mood: str | None) -> str:
+    """Normalize a music mood tag to one of the supported Muzska89 comedic BGM genres."""
+    if not mood:
+        return "synth-funk"
+    cleaned = mood.strip().lower().replace("_", "-").replace(" ", "-")
+    if cleaned in SUPPORTED_MUSIC_MOODS:
+        return cleaned
+    if any(k in cleaned for k in ("dead", "silence", "silent", "none")):
+        return "dead-air"
+    if any(k in cleaned for k in ("salsa", "latin", "tropical")):
+        return "salsa-ironic"
+    if any(k in cleaned for k in ("epic", "brass", "trailer", "orchestr")):
+        return "epic-brass"
+    if any(k in cleaned for k in ("jazz", "swing", "ragtime")):
+        return "swing-jazz"
+    if any(k in cleaned for k in ("chip", "arcade", "8bit", "retro")):
+        return "chiptune-arcade"
+    if any(k in cleaned for k in ("piano", "melanchol", "sad", "sincere", "violin")):
+        return "piano-melancholic"
+    if any(k in cleaned for k in ("metal", "rock", "rant", "roast")):
+        return "metal-roast"
+    return "synth-funk"
+
+
+def generate_music_bed_for_mood(
+    mood: str | None,
+    output_path: Path,
+    *,
+    duration_seconds: float = 12.0,
+    seed: str = "muzska",
+) -> Path:
+    """Generate a distinct procedural BGM bed for a Muzska89 genre-switching cue.
+
+    When `mood == "dead-air"`, writes clean digital silence for cut-to-silence comedic drops.
+    """
+    canonical = normalize_music_mood(mood)
+    dur = max(0.5, min(duration_seconds, 60.0))
+    n = int(SAMPLE_RATE * dur)
+
+    if canonical == "dead-air":
+        return _write_stereo_wav(output_path, [0.0] * n)
+
+    samples: list[float] = []
+    if canonical == "salsa-ironic":
+        # Upbeat tropical clave + syncopated tumbao bass + bright brassy stabs (118 BPM).
+        beat_hz = 118.0 / 60.0
+        chord_roots = (130.81, 174.61, 196.00, 174.61)  # C - F - G - F
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            beat = t * beat_hz
+            bar_idx = int(beat // 4) % len(chord_roots)
+            root = chord_roots[bar_idx]
+            sub_beat = beat % 4.0
+            # Syncopated tumbao bass pulse on 1, 2.5, 4
+            bass_env = math.exp(-((sub_beat % 1.5) * 4.2))
+            bass = 0.45 * math.sin(2.0 * math.pi * root * t) * bass_env
+            # Bright montuno piano/brass stabs
+            stab_env = math.exp(-((sub_beat % 0.5) * 7.5))
+            stab = (
+                0.22 * math.sin(2.0 * math.pi * root * 2.0 * t)
+                + 0.18 * math.sin(2.0 * math.pi * root * 2.5 * t)
+                + 0.15 * math.sin(2.0 * math.pi * root * 3.0 * t)
+            ) * stab_env
+            # Crisp wooden clave clicks on 3-2 pattern
+            clave_hit = any(abs(sub_beat - pos) < 0.04 for pos in (0.0, 0.75, 1.5, 2.5, 3.0))
+            clave = 0.25 * math.sin(2.0 * math.pi * 2450.0 * t) if clave_hit else 0.0
+            fade = min(1.0, t / 0.08) * min(1.0, max(0.0, (dur - t) / 0.08))
+            samples.append(0.36 * fade * (bass + stab + clave))
+
+    elif canonical == "epic-brass":
+        # Mock-epic orchestral trailer brass swells + deep timpani hits.
+        chords = [
+            (73.42, 146.83, 220.00, 261.63),  # Dm
+            (58.27, 116.54, 174.61, 233.08),  # Bb
+            (65.41, 130.81, 196.00, 261.63),  # C
+            (55.00, 110.00, 164.81, 220.00),  # A
+        ]
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            bar_idx = int(t // 2.0) % len(chords)
+            bar_t = t % 2.0
+            swell = min(1.0, bar_t / 0.35) * (0.75 + 0.25 * math.sin(math.pi * bar_t / 2.0))
+            brass = 0.0
+            for f in chords[bar_idx]:
+                brass += 0.22 * math.tanh(1.8 * math.sin(2.0 * math.pi * f * t))
+            timp = 0.35 * math.sin(2.0 * math.pi * 62.0 * bar_t) * math.exp(-bar_t * 6.0)
+            fade = min(1.0, t / 0.1) * min(1.0, max(0.0, (dur - t) / 0.1))
+            samples.append(0.34 * fade * (brass * swell + timp))
+
+    elif canonical == "swing-jazz":
+        # Walking upright bass + upbeat game-show swing chords (132 BPM).
+        walk = (98.0, 110.0, 123.47, 130.81, 146.83, 130.81, 123.47, 110.0)
+        beat_hz = 132.0 / 60.0
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            step = int(t * beat_hz)
+            step_t = (t * beat_hz) - step
+            f_bass = walk[step % len(walk)]
+            bass = 0.50 * math.sin(2.0 * math.pi * f_bass * t) * math.exp(-step_t * 3.5)
+            comp = (
+                0.20 * math.sin(2.0 * math.pi * f_bass * 3.0 * t)
+                + 0.16 * math.sin(2.0 * math.pi * f_bass * 3.75 * t)
+            ) * math.exp(-step_t * 6.0)
+            fade = min(1.0, t / 0.08) * min(1.0, max(0.0, (dur - t) / 0.08))
+            samples.append(0.34 * fade * (bass + comp))
+
+    elif canonical == "chiptune-arcade":
+        # Retro 8-bit square-wave arpeggio + triangle bassline.
+        arp = (523.25, 659.25, 783.99, 1046.50, 783.99, 659.25)
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            idx_n = int(t * 10.0)
+            f_lead = arp[idx_n % len(arp)]
+            f_bass = 130.81 if (idx_n // 6) % 2 == 0 else 196.00
+            sq = 1.0 if math.sin(2.0 * math.pi * f_lead * t) >= 0 else -1.0
+            tri = (2.0 / math.pi) * math.asin(math.sin(2.0 * math.pi * f_bass * t))
+            fade = min(1.0, t / 0.06) * min(1.0, max(0.0, (dur - t) / 0.06))
+            samples.append(0.24 * fade * (0.45 * sq + 0.55 * tri))
+
+    elif canonical == "piano-melancholic":
+        # Soft solo piano minor arpeggio for sincere fairness pivots & tragic bathos.
+        notes = (220.0, 261.63, 329.63, 392.00, 329.63, 261.63, 196.00, 246.94)
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            step = int(t * 2.2)
+            step_t = (t * 2.2) - step
+            f = notes[step % len(notes)]
+            env = math.exp(-step_t * 3.4) * min(1.0, step_t / 0.015)
+            piano = (
+                0.65 * math.sin(2.0 * math.pi * f * t)
+                + 0.25 * math.sin(2.0 * math.pi * f * 2.0 * t)
+                + 0.10 * math.sin(2.0 * math.pi * f * 3.0 * t)
+            )
+            fade = min(1.0, t / 0.12) * min(1.0, max(0.0, (dur - t) / 0.12))
+            samples.append(0.34 * fade * env * piano)
+
+    elif canonical == "metal-roast":
+        # Driving distorted power-chord chug for montage roasts.
+        riffs = (82.41, 82.41, 98.00, 110.00)
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            step = int(t * 6.0)
+            step_t = (t * 6.0) - step
+            f = riffs[(step // 2) % len(riffs)]
+            chug = math.sin(2.0 * math.pi * f * t) + 0.7 * math.sin(2.0 * math.pi * f * 1.5 * t)
+            distorted = math.tanh(chug * 3.2) * math.exp(-step_t * 4.0)
+            fade = min(1.0, t / 0.06) * min(1.0, max(0.0, (dur - t) / 0.06))
+            samples.append(0.30 * fade * distorted)
+
+    else:  # synth-funk
+        return generate_background_music(output_path, duration_seconds=dur, seed=seed)
 
     return _write_stereo_wav(output_path, samples)

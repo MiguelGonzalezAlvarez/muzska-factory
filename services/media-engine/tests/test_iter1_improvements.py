@@ -133,7 +133,7 @@ def test_med3_all_sfx_cues_and_background_music(tmp_path: Path) -> None:
         wav_path = tmp_path / f"{cue}.wav"
         synthesize_sfx_cue(cue, wav_path)
         assert wav_path.exists()
-        assert probe_audio_duration(wav_path) >= 0.3
+        assert probe_audio_duration(wav_path) >= 0.25
 
     bgm_path = tmp_path / "bgm.wav"
     generate_background_music(bgm_path, duration_seconds=6.0, seed="Dark Souls II")

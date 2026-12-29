@@ -26,7 +26,7 @@ def test_captions_disabled_by_default_and_voiceover_breath_defaults() -> None:
     assert cfg.burn_in is False
 
     vo = VoiceoverConfig()
-    assert vo.max_pause_ms == 550
+    assert vo.max_pause_ms == 2500
 
     f5 = F5SpanishTTS()
     assert f5.pause_seconds == 0.45

@@ -27,7 +27,6 @@ from media_engine.clip_editor import ClipEditor
 from media_engine.hyperframes import HyperFramesGenerator, build_overlay_filter_complex
 from media_engine.ingestor import MediaIngestor
 from media_engine.models import (
-    KeyframeMotion,
     MediaPipelineManifest,
     RenderReport,
     SceneSpec,
@@ -36,7 +35,12 @@ from media_engine.models import (
     WordTimestamp,
 )
 from media_engine.pause_remover import PauseRemover
-from media_engine.sfx import generate_background_music, normalize_sfx_name, synthesize_sfx_cue
+from media_engine.sfx import (
+    generate_background_music,
+    generate_music_bed_for_mood,
+    normalize_sfx_name,
+    synthesize_sfx_cue,
+)
 from media_engine.tts import (
     SynthesisResult,
     VoiceoverSynthesizer,
@@ -48,7 +52,11 @@ EXPLOSIVE_SFX_CUES = {"explosion", "flash-boom", "bass-drop"}
 
 
 def resolve_visual_effect(scene: SceneSpec) -> VisualEffect:
-    """Resolve explicit or smart-default Muzska89 visual effect for a scene."""
+    """Resolve explicit or empirical n=20 default visual effect for a scene.
+
+    Empirical n=20 rule: clean raw gameplay (`none`) is the default; synthetic
+    explosions/rage-red/shake only fire when explicitly requested by the scene.
+    """
     if scene.visual_effect is not None:
         return scene.visual_effect
     raw_sfx = (scene.sfx_cue or "").strip().lower().replace("_", "-")
@@ -60,17 +68,6 @@ def resolve_visual_effect(scene: SceneSpec) -> VisualEffect:
         "sad-violin-short",
     }:
         return VisualEffect.BW_ZOOM
-    if (
-        scene.act_number == 4
-        and scene.hyper_frame_overlay is not None
-        and scene.hyper_frame_overlay.motion is KeyframeMotion.SHAKE
-    ):
-        return VisualEffect.RAGE_RED
-    if raw_sfx in {"bass-drop", "vine-boom"} or (
-        scene.hyper_frame_overlay is not None
-        and scene.hyper_frame_overlay.motion is KeyframeMotion.SHAKE
-    ):
-        return VisualEffect.SHAKE
     return VisualEffect.NONE
 
 
@@ -80,28 +77,22 @@ def resolve_transition_in(
     prev_scene: SceneSpec | None,
     visual_effect: VisualEffect,
 ) -> TransitionType:
-    """Resolve explicit or smart-default Muzska89 scene-to-scene transition."""
+    """Resolve explicit or empirical n=20 default scene-to-scene transition.
+
+    Empirical n=20 rule: clean `hard-cut` is the dominant transition (~80%+);
+    SMPTE bars and static glitches are NEVER auto-injected unless explicitly requested.
+    """
     if idx == 0:
         return TransitionType.HARD_CUT
     if scene.transition_in is not None:
         return scene.transition_in
     raw_sfx = (scene.sfx_cue or "").strip().lower().replace("_", "-")
-    act_changed = (
-        prev_scene is not None
-        and prev_scene.act_number is not None
-        and scene.act_number is not None
-        and prev_scene.act_number != scene.act_number
-    )
-    if raw_sfx in {"smpte-beep", "record-scratch"} or act_changed:
+    if raw_sfx == "smpte-beep":
         return TransitionType.SMPTE_CUT
-    if raw_sfx in {"static-zap", "metal-gear-alert"} or visual_effect is VisualEffect.GLITCH:
+    if raw_sfx == "static-zap" or visual_effect is VisualEffect.GLITCH:
         return TransitionType.STATIC_GLITCH
-    if raw_sfx in {"explosion", "flash-boom"} or visual_effect is VisualEffect.EXPLOSION:
-        return TransitionType.FLASH_WHITE
     if raw_sfx == "smash-cut-whoosh":
         return TransitionType.WHIP_PAN
-    if raw_sfx in {"vine-boom", "bass-drop"}:
-        return TransitionType.ZOOM_CUT
     return TransitionType.HARD_CUT
 
 
@@ -392,6 +383,19 @@ class VideoRenderer:
             )
             composited_scene = overlay_scene
 
+        # Composite optional selective non-VO editorial footnote (NOT Spanish VO subtitles).
+        if scene.editorial_note and scene.editorial_note.strip():
+            note_png = hyperframes.render_editorial_note(
+                scene.editorial_note,
+                name=f"note_{idx:03d}_{scene.scene_id}",
+                resolution=manifest.resolution,
+            )
+            note_scene = work_dir / f"scene_note_{idx:03d}_{scene.scene_id}.mp4"
+            self._apply_static_png_overlay(
+                composited_scene, note_png, note_scene, duration=min(total_scene_dur, 4.5)
+            )
+            composited_scene = note_scene
+
         return _RenderedScene(
             index=idx,
             video_path=composited_scene,
@@ -531,19 +535,35 @@ class VideoRenderer:
             fps=manifest.fps,
         )
 
-        # Mix background music with sidechain ducking (procedural bed if none provided).
+        # Mix genre-switching per-scene music_mood beds (or single BGM fallback) with ducking.
         master_audio = concat_audio
+        has_moods = any(bool(s.music_mood) for s in scenes)
         bg_music_path: Path | None = None
-        if manifest.audio_mix.background_music_path:
-            candidate = Path(manifest.audio_mix.background_music_path)
-            if candidate.exists():
-                bg_music_path = candidate
-        if bg_music_path is None:
-            bg_music_path = generate_background_music(
-                work_dir / "procedural_bgm.wav",
-                duration_seconds=8.0 if smoke else 16.0,
-                seed=manifest.title,
-            )
+        if has_moods:
+            mood_wavs: list[Path] = []
+            for idx_s, rs in enumerate(rendered_scenes):
+                mood = scenes[idx_s].music_mood or "synth-funk"
+                m_wav = work_dir / f"bgm_mood_{idx_s:03d}.wav"
+                generate_music_bed_for_mood(
+                    mood,
+                    m_wav,
+                    duration_seconds=max(0.6, rs.duration_seconds),
+                    seed=f"{manifest.title}_{idx_s}",
+                )
+                mood_wavs.append(m_wav)
+            bg_music_path = work_dir / "genre_switch_bgm.wav"
+            self._concat_media(mood_wavs, bg_music_path, is_audio=True)
+        else:
+            if manifest.audio_mix.background_music_path:
+                candidate = Path(manifest.audio_mix.background_music_path)
+                if candidate.exists():
+                    bg_music_path = candidate
+            if bg_music_path is None:
+                bg_music_path = generate_background_music(
+                    work_dir / "procedural_bgm.wav",
+                    duration_seconds=8.0 if smoke else 16.0,
+                    seed=manifest.title,
+                )
 
         if bg_music_path.exists():
             master_audio = work_dir / "master_audio.wav"
@@ -1248,6 +1268,40 @@ class VideoRenderer:
             return voice_wav
         return output_wav
 
+    def _apply_static_png_overlay(
+        self,
+        clip_path: Path,
+        png_path: Path,
+        output_path: Path,
+        *,
+        duration: float,
+    ) -> None:
+        cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i",
+            str(clip_path),
+            "-i",
+            str(png_path),
+            "-filter_complex",
+            f"[0:v][1:v]overlay=0:0:enable='between(t,0,{duration:.3f})'[vout]",
+            "-map",
+            "[vout]",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            str(output_path),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
+        if res.returncode != 0:
+            shutil.copy2(clip_path, output_path)
+
     def _apply_overlay(
         self,
         clip_path: Path,
@@ -1374,9 +1428,9 @@ class VideoRenderer:
         *,
         captions_path: Path | None,
         burn_in: bool,
-        target_lufs: float = -14.0,
+        target_lufs: float = -12.0,
     ) -> None:
-        af_loudnorm = f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11"
+        af_loudnorm = f"loudnorm=I={target_lufs:.1f}:TP=-1.0:LRA=11"
         cmd = [
             self.ffmpeg_bin,
             "-y",

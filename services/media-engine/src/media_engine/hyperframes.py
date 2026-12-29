@@ -197,6 +197,12 @@ class HyperFramesGenerator:
             self._draw_scorecard(draw, width, height, scale, spec, accent)
         elif spec.kind is OverlayKind.LOWER_THIRD:
             self._draw_lower_third(draw, width, height, scale, spec, accent)
+        elif spec.kind is OverlayKind.PUNCHLINE_CARD:
+            self._draw_punchline_card(img, draw, width, height, scale, spec)
+        elif spec.kind is OverlayKind.RECEIPT_CARD:
+            self._draw_receipt_card(draw, width, height, scale, spec, accent)
+        elif spec.kind is OverlayKind.VISION_SIDEBAR:
+            self._draw_vision_sidebar(draw, width, height, scale, spec)
         else:
             self._draw_sarcastic_popup(draw, width, height, scale, spec, accent)
 
@@ -617,6 +623,254 @@ class HyperFramesGenerator:
                     fill=(255, 209, 102, 255),
                 )
 
+    def _draw_punchline_card(
+        self,
+        img: Image.Image,
+        draw: ImageDraw.ImageDraw,
+        w: int,
+        h: int,
+        scale: float,
+        spec: HyperFrameOverlaySpec,
+    ) -> None:
+        """Iconic Muzska89 pure-black full-screen punchline card (zero SaaS box borders)."""
+        draw.rectangle([0, 0, w, h], fill=(0, 0, 0, 255))
+
+        title_font = _load_font(int(88 * scale), bold=True)
+        sub_font = _load_font(int(36 * scale), bold=False)
+        max_w = int(w * 0.82)
+        lines = _wrap_text_to_width(draw, spec.title.upper(), title_font, max_w, max_lines=3)
+
+        line_h = int(106 * scale)
+        total_h = len(lines) * line_h + (int(62 * scale) if spec.subtitle else 0)
+        y_start = (h - total_h) // 2
+
+        glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gdraw = ImageDraw.Draw(glow)
+        y_cur = y_start
+        for line in lines:
+            bbox = draw.textbbox((0, 0), line, font=title_font)
+            tw = bbox[2] - bbox[0]
+            tx = (w - tw) // 2
+            gdraw.text((tx, y_cur), line, font=title_font, fill=(255, 255, 255, 115))
+            y_cur += line_h
+        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(3.0, 6.0 * scale)))
+        blended = Image.alpha_composite(img, glow)
+        img.paste(blended)
+
+        draw2 = ImageDraw.Draw(img)
+        y_cur = y_start
+        for line in lines:
+            bbox = draw2.textbbox((0, 0), line, font=title_font)
+            tw = bbox[2] - bbox[0]
+            tx = (w - tw) // 2
+            draw2.text((tx, y_cur), line, font=title_font, fill=(255, 255, 255, 255))
+            y_cur += line_h
+
+        if spec.subtitle:
+            sub_lines = _wrap_text_to_width(draw2, spec.subtitle, sub_font, max_w, max_lines=2)
+            for sline in sub_lines:
+                bbox = draw2.textbbox((0, 0), sline, font=sub_font)
+                tw = bbox[2] - bbox[0]
+                draw2.text(
+                    ((w - tw) // 2, y_cur + int(16 * scale)),
+                    sline,
+                    font=sub_font,
+                    fill=(185, 190, 200, 255),
+                )
+                y_cur += int(46 * scale)
+
+    def _draw_receipt_card(
+        self,
+        draw: ImageDraw.ImageDraw,
+        w: int,
+        h: int,
+        scale: float,
+        spec: HyperFrameOverlaySpec,
+        accent: tuple[int, int, int, int],
+    ) -> None:
+        """Realistic evidence/receipt card (Metacritic, YouTube comment, or store checkout)."""
+        card_w = int(1040 * scale)
+        card_h = int(320 * scale)
+        x1 = (w - card_w) // 2
+        y1 = int(h * 0.14)
+        x2 = x1 + card_w
+        y2 = y1 + card_h
+
+        draw.rounded_rectangle(
+            [
+                x1 + int(14 * scale),
+                y1 + int(14 * scale),
+                x2 + int(14 * scale),
+                y2 + int(14 * scale),
+            ],
+            radius=int(12 * scale),
+            fill=(0, 0, 0, 185),
+        )
+        draw.rounded_rectangle(
+            [x1, y1, x2, y2],
+            radius=int(12 * scale),
+            fill=(250, 250, 252, 248),
+            outline=(210, 214, 220, 255),
+            width=max(2, int(3 * scale)),
+        )
+        bar_h = int(52 * scale)
+        draw.rounded_rectangle(
+            [x1, y1, x2, y1 + bar_h],
+            radius=int(12 * scale),
+            fill=(24, 26, 32, 255),
+        )
+        draw.rectangle([x1, y1 + bar_h - int(12 * scale), x2, y1 + bar_h], fill=(24, 26, 32, 255))
+
+        badge_font = _load_font(int(24 * scale), bold=True)
+        title_font = _load_font(int(40 * scale), bold=True)
+        sub_font = _load_font(int(28 * scale), bold=False)
+
+        source_label = (spec.badge or "EVIDENCIA // RECIBO").upper()
+        draw.text(
+            (x1 + int(28 * scale), y1 + int(12 * scale)),
+            source_label,
+            font=badge_font,
+            fill=(255, 209, 102, 255),
+        )
+
+        content_y = y1 + bar_h + int(28 * scale)
+        text_x = x1 + int(36 * scale)
+        if spec.score:
+            tile = int(156 * scale)
+            tx1, ty1 = x1 + int(34 * scale), content_y
+            score_col = (220, 38, 38, 255)
+            m_num = re.search(r"(\d+(?:\.\d+)?)", spec.score)
+            if m_num:
+                val = float(m_num.group(1))
+                if (val <= 10 and val >= 7.5) or val >= 75:
+                    score_col = (34, 197, 94, 255)
+                elif (val <= 10 and val >= 5.0) or val >= 50:
+                    score_col = (234, 179, 8, 255)
+            draw.rounded_rectangle(
+                [tx1, ty1, tx1 + tile, ty1 + tile],
+                radius=int(14 * scale),
+                fill=score_col,
+            )
+            score_font = _load_font(
+                int(64 * scale) if len(spec.score) <= 6 else int(36 * scale), bold=True
+            )
+            sb = draw.textbbox((0, 0), spec.score, font=score_font)
+            sw, sh = sb[2] - sb[0], sb[3] - sb[1]
+            draw.text(
+                (tx1 + (tile - sw) // 2, ty1 + (tile - sh) // 2 - int(6 * scale)),
+                spec.score,
+                font=score_font,
+                fill=(255, 255, 255, 255),
+            )
+            text_x = tx1 + tile + int(32 * scale)
+        else:
+            av_r = int(42 * scale)
+            ax, ay = x1 + int(76 * scale), content_y + av_r
+            draw.ellipse([ax - av_r, ay - av_r, ax + av_r, ay + av_r], fill=accent)
+            text_x = x1 + int(146 * scale)
+
+        max_tw = x2 - text_x - int(34 * scale)
+        title_lines = _wrap_text_to_width(draw, spec.title, title_font, max_tw, max_lines=2)
+        y_cur = content_y
+        for line in title_lines:
+            draw.text((text_x, y_cur), line, font=title_font, fill=(18, 22, 28, 255))
+            y_cur += int(50 * scale)
+
+        if spec.subtitle:
+            sub_lines = _wrap_text_to_width(draw, spec.subtitle, sub_font, max_tw, max_lines=2)
+            y_cur += int(10 * scale)
+            for sline in sub_lines:
+                draw.text((text_x, y_cur), sline, font=sub_font, fill=(75, 85, 99, 255))
+                y_cur += int(36 * scale)
+
+    def _draw_vision_sidebar(
+        self,
+        draw: ImageDraw.ImageDraw,
+        w: int,
+        h: int,
+        scale: float,
+        spec: HyperFrameOverlaySpec,
+    ) -> None:
+        """Retro glowing `*VISION` vertical sidebars (`RABOVISION` / `VIEJUNO VISION`) for 4:3."""
+        bar_w = int(240 * scale)
+        is_magenta = "rabo" in spec.title.lower() or "magenta" in spec.accent_color.lower()
+        bg_col = (140, 12, 74, 245) if is_magenta else (12, 68, 148, 245)
+        glow_col = (255, 64, 168, 255) if is_magenta else (56, 208, 255, 255)
+
+        draw.rectangle([0, 0, bar_w, h], fill=bg_col)
+        draw.rectangle([w - bar_w, 0, w, h], fill=bg_col)
+        border_w = max(4, int(8 * scale))
+        draw.rectangle([bar_w - border_w, 0, bar_w, h], fill=glow_col)
+        draw.rectangle([w - bar_w, 0, w - bar_w + border_w, h], fill=glow_col)
+
+        scan_col = (bg_col[0] // 2, bg_col[1] // 2, bg_col[2] // 2, 245)
+        for y in range(0, h, 4):
+            draw.line([(0, y), (bar_w - border_w, y)], fill=scan_col, width=1)
+            draw.line([(w - bar_w + border_w, y), (w, y)], fill=scan_col, width=1)
+
+        label = (spec.title or "VIEJUNO VISION").upper()[:16]
+        chars = [c for c in label if c != " "][:14]
+        letter_font = _load_font(int(56 * scale), bold=True)
+        step_y = max(int(58 * scale), int((h - 140 * scale) / max(1, len(chars))))
+        start_y = int(70 * scale)
+        stroke = max(2, int(3 * scale))
+        for idx, ch in enumerate(chars):
+            cy = start_y + idx * step_y
+            bbox = draw.textbbox((0, 0), ch, font=letter_font, stroke_width=stroke)
+            cw_ch = bbox[2] - bbox[0]
+            lx = (bar_w - cw_ch) // 2
+            rx = (w - bar_w) + (bar_w - cw_ch) // 2
+            draw.text(
+                (lx, cy),
+                ch,
+                font=letter_font,
+                fill=(255, 255, 255, 255),
+                stroke_width=stroke,
+                stroke_fill=(0, 0, 0, 255),
+            )
+            draw.text(
+                (rx, cy),
+                ch,
+                font=letter_font,
+                fill=(255, 255, 255, 255),
+                stroke_width=stroke,
+                stroke_fill=(0, 0, 0, 255),
+            )
+
+    def render_editorial_note(
+        self,
+        text: str,
+        *,
+        name: str = "editorial_note",
+        resolution: Resolution = Resolution.HD_1080P,
+    ) -> Path:
+        """Render a selective non-VO editorial footnote/translation (NOT Spanish VO subtitles)."""
+        w, h = resolution.dimensions
+        scale = w / 1920.0
+        png_path = self.output_dir / f"{name}.png"
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        font = _load_font(int(44 * scale), bold=True)
+        stroke = max(3, int(4 * scale))
+        lines = _wrap_text_to_width(
+            draw, text.strip().upper(), font, int(w * 0.84), max_lines=2, stroke_width=stroke
+        )
+        y_cur = h - int(155 * scale)
+        for line in lines:
+            bbox = draw.textbbox((0, 0), line, font=font, stroke_width=stroke)
+            tw = bbox[2] - bbox[0]
+            draw.text(
+                ((w - tw) // 2, y_cur),
+                line,
+                font=font,
+                fill=(255, 255, 255, 255),
+                stroke_width=stroke,
+                stroke_fill=(0, 0, 0, 255),
+            )
+            y_cur += int(56 * scale)
+        img.save(png_path, format="PNG")
+        return png_path
+
     @staticmethod
     def _build_svg(spec: HyperFrameOverlaySpec, width: int, height: int) -> str:
         safe_title = html.escape(spec.title)
@@ -652,6 +906,21 @@ class HyperFramesGenerator:
                 f'stroke="{spec.accent_color}" stroke-width="5"/>'
             )
             tx, ty = 110, int(height * 0.62) + 64
+        elif spec.kind is OverlayKind.PUNCHLINE_CARD:
+            rect = f'<rect x="0" y="0" width="{width}" height="{height}" fill="#000000"/>'
+            tx, ty = width // 4, height // 2
+        elif spec.kind is OverlayKind.RECEIPT_CARD:
+            rect = (
+                f'<rect x="{(width - 1040) // 2}" y="{int(height * 0.14)}" width="1040" '
+                f'height="320" rx="12" fill="#FAFAFC" stroke="#D2D6DC" stroke-width="3"/>'
+            )
+            tx, ty = (width - 1040) // 2 + 48, int(height * 0.14) + 120
+        elif spec.kind is OverlayKind.VISION_SIDEBAR:
+            rect = (
+                f'<rect x="0" y="0" width="240" height="{height}" fill="#0C4494"/>'
+                f'<rect x="{width - 240}" y="0" width="240" height="{height}" fill="#0C4494"/>'
+            )
+            tx, ty = 40, height // 2
         else:
             rect = (
                 f'<rect x="{width - 916}" y="56" width="860" height="240" rx="14" '

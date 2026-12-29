@@ -44,6 +44,9 @@ class OverlayKind(StrEnum):
     SARCASTIC_POPUP = "sarcastic_popup"
     SCORECARD = "scorecard"
     LOWER_THIRD = "lower_third"
+    PUNCHLINE_CARD = "punchline_card"
+    RECEIPT_CARD = "receipt_card"
+    VISION_SIDEBAR = "vision_sidebar"
     NONE = "none"
 
 
@@ -85,6 +88,9 @@ _TS_OVERLAY_TYPE_MAP: dict[str, OverlayKind] = {
     "sarcastic-popup": OverlayKind.SARCASTIC_POPUP,
     "scorecard": OverlayKind.SCORECARD,
     "callback-meme": OverlayKind.LOWER_THIRD,
+    "punchline-card": OverlayKind.PUNCHLINE_CARD,
+    "receipt-card": OverlayKind.RECEIPT_CARD,
+    "vision-sidebar": OverlayKind.VISION_SIDEBAR,
     "none": OverlayKind.NONE,
 }
 
@@ -181,7 +187,7 @@ class VoiceoverConfig(CamelModel):
     pitch: str = "+0Hz"
     target_wpm: int = Field(default=165, ge=80, le=260)
     remove_pauses: bool = True
-    max_pause_ms: int = Field(default=550, ge=50, le=2000)
+    max_pause_ms: int = Field(default=2500, ge=50, le=5000)
 
 
 class CaptionConfig(CamelModel):
@@ -209,7 +215,7 @@ class AudioMixConfig(CamelModel):
     )
     ducking_ratio: float = Field(default=4.0, ge=1.0, le=20.0)
     target_lufs: float = Field(
-        default=-14.0,
+        default=-12.0,
         validation_alias=AliasChoices(
             "target_lufs", "targetLufs", "normalize_lufs", "normalizeLufs"
         ),
@@ -235,6 +241,14 @@ class SceneSpec(CamelModel):
     b_roll_query: str = ""
     b_roll_path: str | None = None
     sfx_cue: str | None = None
+    music_mood: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("music_mood", "musicMood"),
+    )
+    editorial_note: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("editorial_note", "editorialNote"),
+    )
     pacing_note: str | None = None
     transition_in: TransitionType | None = Field(
         default=None,
