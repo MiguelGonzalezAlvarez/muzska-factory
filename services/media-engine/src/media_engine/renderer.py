@@ -31,6 +31,8 @@ from media_engine.models import (
     MediaPipelineManifest,
     RenderReport,
     SceneSpec,
+    TransitionType,
+    VisualEffect,
     WordTimestamp,
 )
 from media_engine.pause_remover import PauseRemover
@@ -43,6 +45,65 @@ from media_engine.tts import (
 )
 
 EXPLOSIVE_SFX_CUES = {"explosion", "flash-boom", "bass-drop"}
+
+
+def resolve_visual_effect(scene: SceneSpec) -> VisualEffect:
+    """Resolve explicit or smart-default Muzska89 visual effect for a scene."""
+    if scene.visual_effect is not None:
+        return scene.visual_effect
+    raw_sfx = (scene.sfx_cue or "").strip().lower().replace("_", "-")
+    norm_sfx = normalize_sfx_name(raw_sfx) if raw_sfx else ""
+    if raw_sfx in {"explosion", "flash-boom"} or norm_sfx in {"explosion", "flash-boom"}:
+        return VisualEffect.EXPLOSION
+    if raw_sfx in {"violin-sad", "sad-violin-short"} or norm_sfx in {
+        "violin-sad",
+        "sad-violin-short",
+    }:
+        return VisualEffect.BW_ZOOM
+    if (
+        scene.act_number == 4
+        and scene.hyper_frame_overlay is not None
+        and scene.hyper_frame_overlay.motion is KeyframeMotion.SHAKE
+    ):
+        return VisualEffect.RAGE_RED
+    if raw_sfx in {"bass-drop", "vine-boom"} or (
+        scene.hyper_frame_overlay is not None
+        and scene.hyper_frame_overlay.motion is KeyframeMotion.SHAKE
+    ):
+        return VisualEffect.SHAKE
+    return VisualEffect.NONE
+
+
+def resolve_transition_in(
+    idx: int,
+    scene: SceneSpec,
+    prev_scene: SceneSpec | None,
+    visual_effect: VisualEffect,
+) -> TransitionType:
+    """Resolve explicit or smart-default Muzska89 scene-to-scene transition."""
+    if idx == 0:
+        return TransitionType.HARD_CUT
+    if scene.transition_in is not None:
+        return scene.transition_in
+    raw_sfx = (scene.sfx_cue or "").strip().lower().replace("_", "-")
+    act_changed = (
+        prev_scene is not None
+        and prev_scene.act_number is not None
+        and scene.act_number is not None
+        and prev_scene.act_number != scene.act_number
+    )
+    if raw_sfx in {"smpte-beep", "record-scratch"} or act_changed:
+        return TransitionType.SMPTE_CUT
+    if raw_sfx in {"static-zap", "metal-gear-alert"} or visual_effect is VisualEffect.GLITCH:
+        return TransitionType.STATIC_GLITCH
+    if raw_sfx in {"explosion", "flash-boom"} or visual_effect is VisualEffect.EXPLOSION:
+        return TransitionType.FLASH_WHITE
+    if raw_sfx == "smash-cut-whoosh":
+        return TransitionType.WHIP_PAN
+    if raw_sfx in {"vine-boom", "bass-drop"}:
+        return TransitionType.ZOOM_CUT
+    return TransitionType.HARD_CUT
+
 
 MEAN_VOL_RE = re.compile(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
 MAX_VOL_RE = re.compile(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
@@ -109,6 +170,8 @@ class _RenderedScene:
     word_timings: list[WordTimestamp]
     tts_backend: str
     pause_backend: str
+    transition_in: TransitionType = TransitionType.HARD_CUT
+    visual_effect: VisualEffect = VisualEffect.NONE
 
 
 class VideoRenderer:
@@ -198,6 +261,8 @@ class VideoRenderer:
         smoke: bool,
         presynthesized: SynthesisResult | None = None,
         trailing_breath_seconds: float = 0.0,
+        transition_in: TransitionType = TransitionType.HARD_CUT,
+        visual_effect: VisualEffect = VisualEffect.NONE,
     ) -> _RenderedScene:
         raw_wav = work_dir / f"vo_raw_{idx:03d}_{scene.scene_id}.wav"
         target_dur = min(scene.estimated_seconds, 2.0) if smoke else None
@@ -287,30 +352,41 @@ class VideoRenderer:
                 fps=manifest.fps,
             )
 
-        # Apply brief (~0.35s) explosive flash + micro camera-shake punch on high-impact scenes.
-        raw_sfx = (scene.sfx_cue or "").strip().lower().replace("_", "-")
-        is_explosive = (
-            raw_sfx in EXPLOSIVE_SFX_CUES
-            or normalize_sfx_name(raw_sfx) in {"explosion", "flash-boom"}
-            or (
-                scene.hyper_frame_overlay is not None
-                and scene.hyper_frame_overlay.motion is KeyframeMotion.SHAKE
-            )
-        )
-        if is_explosive:
-            flash_png = hyperframes.render_explosion_flash(
-                name=f"flash_{idx:03d}_{scene.scene_id}",
-                resolution=manifest.resolution,
-            )
-            impact_scene = work_dir / f"scene_impact_{idx:03d}_{scene.scene_id}.mp4"
-            self._apply_explosive_impact(
+        # Apply mid-scene punch-in jump cut on longer scenes (> 9s) to prevent visual monotony.
+        if total_scene_dur > 9.0 and visual_effect is not VisualEffect.BW_ZOOM:
+            jump_scene = work_dir / f"scene_jump_{idx:03d}_{scene.scene_id}.mp4"
+            self._apply_mid_scene_jump_cut(
                 composited_scene,
-                flash_png,
-                impact_scene,
+                jump_scene,
+                scene_duration=total_scene_dur,
                 resolution=manifest.resolution,
-                impact_duration=0.35,
             )
-            composited_scene = impact_scene
+            composited_scene = jump_scene
+
+        # Apply zoom-cut entry punch when incoming transition is ZOOM_CUT.
+        if transition_in is TransitionType.ZOOM_CUT:
+            zoom_scene = work_dir / f"scene_zcut_{idx:03d}_{scene.scene_id}.mp4"
+            self._apply_zoom_cut_entry(
+                composited_scene,
+                zoom_scene,
+                resolution=manifest.resolution,
+            )
+            composited_scene = zoom_scene
+
+        # Apply v4 Muzska89 visual effects (explosion, bw-zoom, rage-red, shake, glitch).
+        if visual_effect is not VisualEffect.NONE:
+            vfx_scene = work_dir / f"scene_vfx_{idx:03d}_{scene.scene_id}.mp4"
+            self._apply_visual_effect(
+                composited_scene,
+                vfx_scene,
+                effect=visual_effect,
+                hyperframes=hyperframes,
+                scene_tag=f"{idx:03d}_{scene.scene_id}",
+                scene_duration=total_scene_dur,
+                resolution=manifest.resolution,
+                fps=manifest.fps,
+            )
+            composited_scene = vfx_scene
 
         return _RenderedScene(
             index=idx,
@@ -320,6 +396,8 @@ class VideoRenderer:
             word_timings=scaled_words,
             tts_backend=tts_backend,
             pause_backend=pause_backend,
+            transition_in=transition_in,
+            visual_effect=visual_effect,
         )
 
     def _render_in_dir(
@@ -371,7 +449,15 @@ class VideoRenderer:
                 if key in batch_res:
                     presynth_map[idx] = batch_res[key]
 
-        # Compute intentional inter-scene breathing gaps: 0.35s normal, 0.65s before a new act.
+        # Resolve per-scene visual effects, transitions, and intentional breathing gaps.
+        resolved_effects: list[VisualEffect] = [resolve_visual_effect(s) for s in scenes]
+        resolved_transitions: list[TransitionType] = [
+            resolve_transition_in(
+                idx, s, scenes[idx - 1] if idx > 0 else None, resolved_effects[idx]
+            )
+            for idx, s in enumerate(scenes)
+        ]
+
         breath_gaps: list[float] = []
         for idx, scene in enumerate(scenes):
             if idx + 1 >= len(scenes):
@@ -400,6 +486,8 @@ class VideoRenderer:
                         smoke=smoke,
                         presynthesized=presynth_map.get(idx),
                         trailing_breath_seconds=breath_gaps[idx],
+                        transition_in=resolved_transitions[idx],
+                        visual_effect=resolved_effects[idx],
                     )
                     for idx, scene in enumerate(scenes)
                 ]
@@ -416,35 +504,28 @@ class VideoRenderer:
                     smoke=smoke,
                     presynthesized=presynth_map.get(idx),
                     trailing_breath_seconds=breath_gaps[idx],
+                    transition_in=resolved_transitions[idx],
+                    visual_effect=resolved_effects[idx],
                 )
                 for idx, scene in enumerate(scenes)
             ]
 
-        # Ensure strict original scene order before concatenation & timeline assembly.
+        # Ensure strict original scene order before transitions, concat & timeline assembly.
         rendered_scenes.sort(key=lambda rs: rs.index)
-        scene_videos = [rs.video_path for rs in rendered_scenes]
-        scene_audios = [rs.audio_path for rs in rendered_scenes]
         tts_backend = rendered_scenes[-1].tts_backend if rendered_scenes else "unknown"
         pause_backend = rendered_scenes[-1].pause_backend if rendered_scenes else "disabled"
 
-        timeline_words: list[WordTimestamp] = []
-        cursor = 0.0
-        for rs in rendered_scenes:
-            for w in rs.word_timings:
-                timeline_words.append(
-                    WordTimestamp(
-                        word=w.word,
-                        start=round(cursor + w.start, 3),
-                        end=round(cursor + w.end, 3),
-                        confidence=w.confidence,
-                    )
-                )
-            cursor += rs.duration_seconds
-
         concat_video = work_dir / "concat_video.mp4"
         concat_audio = work_dir / "concat_vo.wav"
-        self._concat_media(scene_videos, concat_video, is_audio=False)
-        self._concat_media(scene_audios, concat_audio, is_audio=True)
+        timeline_words = self._assemble_with_transitions(
+            rendered_scenes,
+            concat_video,
+            concat_audio,
+            work_dir=work_dir,
+            hyperframes=hyperframes,
+            resolution=manifest.resolution,
+            fps=manifest.fps,
+        )
 
         # Mix background music with sidechain ducking (procedural bed if none provided).
         master_audio = concat_audio
@@ -554,6 +635,538 @@ class VideoRenderer:
         if res.returncode != 0 or not output_wav.exists():
             return voice_wav
         return output_wav
+
+    def _apply_mid_scene_jump_cut(
+        self,
+        clip_path: Path,
+        output_path: Path,
+        *,
+        scene_duration: float,
+        resolution,
+    ) -> None:
+        """Apply a punchy 1.0x -> 1.12x centered jump cut halfway through scenes > 9s."""
+        width, height = resolution.dimensions
+        mid = scene_duration / 2.0
+        vf = (
+            f"scale=w='if(gte(t,{mid:.3f}),trunc({width}*1.12/2)*2,{width})':"
+            f"h='if(gte(t,{mid:.3f}),trunc({height}*1.12/2)*2,{height})':eval=frame,"
+            f"crop={width}:{height}:x='(iw-{width})/2':y='(ih-{height})/2',format=yuv420p"
+        )
+        cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i",
+            str(clip_path),
+            "-vf",
+            vf,
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            str(output_path),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+        if res.returncode != 0:
+            shutil.copy2(clip_path, output_path)
+
+    def _apply_zoom_cut_entry(
+        self,
+        clip_path: Path,
+        output_path: Path,
+        *,
+        resolution,
+    ) -> None:
+        """Apply a snappy 0.20s 1.16x -> 1.0x zoom-punch entry for `zoom-cut` transitions."""
+        width, height = resolution.dimensions
+        zoom_expr = "1+0.16*max(0,1-t/0.20)"
+        vf = (
+            f"scale=w='trunc({width}*({zoom_expr})/2)*2':"
+            f"h='trunc({height}*({zoom_expr})/2)*2':eval=frame,"
+            f"crop={width}:{height}:x='(iw-{width})/2':y='(ih-{height})/2',format=yuv420p"
+        )
+        cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i",
+            str(clip_path),
+            "-vf",
+            vf,
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            str(output_path),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+        if res.returncode != 0:
+            shutil.copy2(clip_path, output_path)
+
+    def _apply_visual_effect(
+        self,
+        clip_path: Path,
+        output_path: Path,
+        *,
+        effect: VisualEffect,
+        hyperframes: HyperFramesGenerator,
+        scene_tag: str,
+        scene_duration: float,
+        resolution,
+        fps: int,
+    ) -> None:
+        """Apply Muzska89 visual effects (explosion, bw-zoom, rage-red, shake, glitch)."""
+        width, height = resolution.dimensions
+
+        if effect is VisualEffect.EXPLOSION:
+            seq_dir = hyperframes.render_explosion_frames(
+                name=f"exp_seq_{scene_tag}",
+                resolution=resolution,
+                num_frames=22,
+            )
+            pad_w, pad_h = width + 64, height + 36
+            shake_dur = 0.72
+            shake_x = f"if(lt(t,{shake_dur:.2f}),32+22*sin(68*t),32)"
+            shake_y = f"if(lt(t,{shake_dur:.2f}),18+14*cos(76*t),18)"
+            filter_complex = (
+                f"[0:v]scale={pad_w}:{pad_h},crop={width}:{height}:x='{shake_x}':y='{shake_y}'[shaken];"
+                f"[1:v]scale={width}:{height},format=rgba[exp];"
+                f"[shaken][exp]overlay=0:0:eof_action=pass,format=yuv420p[vout]"
+            )
+            cmd = [
+                self.ffmpeg_bin,
+                "-y",
+                "-i",
+                str(clip_path),
+                "-framerate",
+                str(fps),
+                "-i",
+                str(seq_dir / "frame_%03d.png"),
+                "-filter_complex",
+                filter_complex,
+                "-map",
+                "[vout]",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                str(output_path),
+            ]
+        elif effect is VisualEffect.BW_ZOOM:
+            dur = max(1.0, scene_duration)
+            zoom_expr = f"1+0.15*min(1,t/{dur:.3f})"
+            vf = (
+                f"hue=s=0,scale=w='trunc({width}*({zoom_expr})/2)*2':"
+                f"h='trunc({height}*({zoom_expr})/2)*2':eval=frame,"
+                f"crop={width}:{height}:x='(iw-{width})/2':y='(ih-{height})/2',"
+                f"vignette=PI/3.2,format=yuv420p"
+            )
+            cmd = [
+                self.ffmpeg_bin,
+                "-y",
+                "-i",
+                str(clip_path),
+                "-vf",
+                vf,
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                str(output_path),
+            ]
+        elif effect is VisualEffect.RAGE_RED:
+            pad_w, pad_h = width + 56, height + 32
+            vf = (
+                f"colorchannelmixer=rr=1.35:gg=0.62:bb=0.62,"
+                f"scale={pad_w}:{pad_h},"
+                f"crop={width}:{height}:x='28+18*sin(75*t)':y='16+12*cos(83*t)',"
+                f"format=yuv420p"
+            )
+            cmd = [
+                self.ffmpeg_bin,
+                "-y",
+                "-i",
+                str(clip_path),
+                "-vf",
+                vf,
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                str(output_path),
+            ]
+        elif effect is VisualEffect.GLITCH:
+            pad_w, pad_h = width + 40, height + 20
+            vf = (
+                f"rgbashift=rh=8:bh=-8,"
+                f"scale={pad_w}:{pad_h},"
+                f"crop={width}:{height}:x='if(lt(t,0.65),20+16*sin(90*t),20)':y='10',"
+                f"format=yuv420p"
+            )
+            cmd = [
+                self.ffmpeg_bin,
+                "-y",
+                "-i",
+                str(clip_path),
+                "-vf",
+                vf,
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                str(output_path),
+            ]
+        else:  # SHAKE
+            pad_w, pad_h = width + 48, height + 28
+            vf = (
+                f"scale={pad_w}:{pad_h},"
+                f"crop={width}:{height}:x='if(lt(t,0.50),24+16*sin(65*t),24)':"
+                f"y='if(lt(t,0.50),14+10*cos(72*t),14)',format=yuv420p"
+            )
+            cmd = [
+                self.ffmpeg_bin,
+                "-y",
+                "-i",
+                str(clip_path),
+                "-vf",
+                vf,
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                str(output_path),
+            ]
+
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+        if res.returncode != 0:
+            shutil.copy2(clip_path, output_path)
+
+    def _build_transition_bumper(
+        self,
+        transition: TransitionType,
+        *,
+        work_dir: Path,
+        hyperframes: HyperFramesGenerator,
+        resolution,
+        fps: int,
+        tag: str,
+    ) -> tuple[Path, Path, float] | None:
+        """Build an actual SMPTE color-bars + beep or TV static snow + zap bumper clip."""
+        width, height = resolution.dimensions
+        if transition is TransitionType.SMPTE_CUT:
+            dur = 0.32
+            bars_png = hyperframes.render_smpte_bars(name=f"smpte_{tag}", resolution=resolution)
+            vid_out = work_dir / f"bumper_smpte_{tag}.mp4"
+            aud_raw = work_dir / f"bumper_beep_raw_{tag}.wav"
+            aud_out = work_dir / f"bumper_beep_{tag}.wav"
+            synthesize_sfx_cue("smpte-beep", aud_raw)
+            subprocess.run(
+                [
+                    self.ffmpeg_bin,
+                    "-y",
+                    "-loop",
+                    "1",
+                    "-framerate",
+                    str(fps),
+                    "-i",
+                    str(bars_png),
+                    "-t",
+                    f"{dur:.3f}",
+                    "-vf",
+                    f"scale={width}:{height},format=yuv420p",
+                    "-an",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "22",
+                    str(vid_out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            subprocess.run(
+                [
+                    self.ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(aud_raw),
+                    "-t",
+                    f"{dur:.3f}",
+                    "-af",
+                    "volume=-5dB",
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(aud_out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if vid_out.exists() and aud_out.exists():
+                return (vid_out, aud_out, dur)
+            return None
+
+        if transition is TransitionType.STATIC_GLITCH:
+            dur = 0.25
+            static_dir = hyperframes.render_static_frames(
+                name=f"static_{tag}", resolution=resolution, num_frames=8
+            )
+            vid_out = work_dir / f"bumper_static_{tag}.mp4"
+            aud_raw = work_dir / f"bumper_zap_raw_{tag}.wav"
+            aud_out = work_dir / f"bumper_zap_{tag}.wav"
+            synthesize_sfx_cue("static-zap", aud_raw)
+            subprocess.run(
+                [
+                    self.ffmpeg_bin,
+                    "-y",
+                    "-framerate",
+                    str(fps),
+                    "-i",
+                    str(static_dir / "frame_%03d.png"),
+                    "-t",
+                    f"{dur:.3f}",
+                    "-vf",
+                    f"scale={width}:{height},format=yuv420p",
+                    "-an",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "22",
+                    str(vid_out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            subprocess.run(
+                [
+                    self.ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(aud_raw),
+                    "-t",
+                    f"{dur:.3f}",
+                    "-af",
+                    "volume=-4dB",
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(aud_out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if vid_out.exists() and aud_out.exists():
+                return (vid_out, aud_out, dur)
+            return None
+
+        return None
+
+    def _xfade_pair(
+        self,
+        vid_a: Path,
+        aud_a: Path,
+        dur_a: float,
+        vid_b: Path,
+        aud_b: Path,
+        *,
+        xfade_name: str,
+        xfade_dur: float,
+        out_vid: Path,
+        out_aud: Path,
+    ) -> bool:
+        """Join two consecutive clips with FFmpeg `xfade` + matching `acrossfade`."""
+        offset = max(0.1, dur_a - xfade_dur)
+        v_res = subprocess.run(
+            [
+                self.ffmpeg_bin,
+                "-y",
+                "-i",
+                str(vid_a),
+                "-i",
+                str(vid_b),
+                "-filter_complex",
+                f"[0:v][1:v]xfade=transition={xfade_name}:duration={xfade_dur:.3f}:offset={offset:.3f},format=yuv420p[vout]",
+                "-map",
+                "[vout]",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                str(out_vid),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+        a_res = subprocess.run(
+            [
+                self.ffmpeg_bin,
+                "-y",
+                "-i",
+                str(aud_a),
+                "-i",
+                str(aud_b),
+                "-filter_complex",
+                f"[0:a][1:a]acrossfade=d={xfade_dur:.3f}:c1=tri:c2=tri[aout]",
+                "-map",
+                "[aout]",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(out_aud),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        return (
+            v_res.returncode == 0
+            and a_res.returncode == 0
+            and out_vid.exists()
+            and out_aud.exists()
+        )
+
+    def _assemble_with_transitions(
+        self,
+        rendered_scenes: list[_RenderedScene],
+        out_video: Path,
+        out_audio: Path,
+        *,
+        work_dir: Path,
+        hyperframes: HyperFramesGenerator,
+        resolution,
+        fps: int,
+    ) -> list[WordTimestamp]:
+        """Assemble scenes with real SMPTE/static bumpers and FFmpeg xfade transitions."""
+        segments_v: list[Path] = []
+        segments_a: list[Path] = []
+        segments_d: list[float] = []
+        timeline_words: list[WordTimestamp] = []
+        cursor = 0.0
+
+        for idx, rs in enumerate(rendered_scenes):
+            if idx > 0 and rs.transition_in in {
+                TransitionType.SMPTE_CUT,
+                TransitionType.STATIC_GLITCH,
+            }:
+                bumper = self._build_transition_bumper(
+                    rs.transition_in,
+                    work_dir=work_dir,
+                    hyperframes=hyperframes,
+                    resolution=resolution,
+                    fps=fps,
+                    tag=f"{idx:03d}",
+                )
+                if bumper is not None:
+                    b_vid, b_aud, b_dur = bumper
+                    segments_v.append(b_vid)
+                    segments_a.append(b_aud)
+                    segments_d.append(b_dur)
+                    cursor += b_dur
+
+            elif (
+                idx > 0
+                and segments_v
+                and rs.transition_in in {TransitionType.WHIP_PAN, TransitionType.FLASH_WHITE}
+                and segments_d[-1] >= 0.7
+                and rs.duration_seconds >= 0.7
+            ):
+                xfade_name = (
+                    "smoothleft" if rs.transition_in is TransitionType.WHIP_PAN else "fadewhite"
+                )
+                xfade_dur = 0.22
+                merged_v = work_dir / f"xfade_v_{idx:03d}.mp4"
+                merged_a = work_dir / f"xfade_a_{idx:03d}.wav"
+                ok = self._xfade_pair(
+                    segments_v[-1],
+                    segments_a[-1],
+                    segments_d[-1],
+                    rs.video_path,
+                    rs.audio_path,
+                    xfade_name=xfade_name,
+                    xfade_dur=xfade_dur,
+                    out_vid=merged_v,
+                    out_aud=merged_a,
+                )
+                if ok:
+                    cursor = max(0.0, cursor - xfade_dur)
+                    for w in rs.word_timings:
+                        timeline_words.append(
+                            WordTimestamp(
+                                word=w.word,
+                                start=round(cursor + w.start, 3),
+                                end=round(cursor + w.end, 3),
+                                confidence=w.confidence,
+                            )
+                        )
+                    segments_v[-1] = merged_v
+                    segments_a[-1] = merged_a
+                    segments_d[-1] = segments_d[-1] + rs.duration_seconds - xfade_dur
+                    cursor += rs.duration_seconds
+                    continue
+
+            for w in rs.word_timings:
+                timeline_words.append(
+                    WordTimestamp(
+                        word=w.word,
+                        start=round(cursor + w.start, 3),
+                        end=round(cursor + w.end, 3),
+                        confidence=w.confidence,
+                    )
+                )
+            segments_v.append(rs.video_path)
+            segments_a.append(rs.audio_path)
+            segments_d.append(rs.duration_seconds)
+            cursor += rs.duration_seconds
+
+        self._concat_media(segments_v, out_video, is_audio=False)
+        self._concat_media(segments_a, out_audio, is_audio=True)
+        return timeline_words
 
     def _apply_explosive_impact(
         self,

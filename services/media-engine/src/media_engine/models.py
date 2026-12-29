@@ -57,6 +57,28 @@ class KeyframeMotion(StrEnum):
     SLIDE_UP = "slide_up"
 
 
+class TransitionType(StrEnum):
+    """Muzska89 scene-to-scene transition types."""
+
+    HARD_CUT = "hard-cut"
+    SMPTE_CUT = "smpte-cut"
+    STATIC_GLITCH = "static-glitch"
+    WHIP_PAN = "whip-pan"
+    FLASH_WHITE = "flash-white"
+    ZOOM_CUT = "zoom-cut"
+
+
+class VisualEffect(StrEnum):
+    """Muzska89 per-scene visual effects."""
+
+    NONE = "none"
+    EXPLOSION = "explosion"
+    BW_ZOOM = "bw-zoom"
+    RAGE_RED = "rage-red"
+    SHAKE = "shake"
+    GLITCH = "glitch"
+
+
 _TS_OVERLAY_TYPE_MAP: dict[str, OverlayKind] = {
     "title-card": OverlayKind.INTRO_CARD,
     "chapter-banner": OverlayKind.CHAPTER_TITLE,
@@ -214,6 +236,14 @@ class SceneSpec(CamelModel):
     b_roll_path: str | None = None
     sfx_cue: str | None = None
     pacing_note: str | None = None
+    transition_in: TransitionType | None = Field(
+        default=None,
+        validation_alias=AliasChoices("transition_in", "transitionIn"),
+    )
+    visual_effect: VisualEffect | None = Field(
+        default=None,
+        validation_alias=AliasChoices("visual_effect", "visualEffect"),
+    )
     hyper_frame_overlay: HyperFrameOverlaySpec | None = None
 
 

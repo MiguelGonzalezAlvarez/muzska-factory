@@ -730,3 +730,236 @@ class HyperFramesGenerator:
 
         img.save(png_path, format="PNG")
         return png_path
+
+    def render_explosion_frames(
+        self,
+        *,
+        name: str = "explosion_seq",
+        resolution: Resolution = Resolution.HD_1080P,
+        num_frames: int = 22,
+    ) -> Path:
+        """Render a multi-frame animated fireball/shockwave/smoke/debris RGBA PNG sequence.
+
+        Returns the directory containing `frame_000.png` .. `frame_{N-1}.png`.
+        """
+        full_w, full_h = resolution.dimensions
+        # Render at half-resolution (960x540 for 1080p) for blazing speed; FFmpeg scales cleanly.
+        w, h = max(640, full_w // 2), max(360, full_h // 2)
+        seq_dir = self.output_dir / name
+        seq_dir.mkdir(parents=True, exist_ok=True)
+        cx, cy = w // 2, h // 2
+        base_r = int(min(w, h) * 0.46)
+
+        # Deterministic spark/debris vectors (angle, speed_mult, size)
+        sparks = [
+            (
+                (2.0 * math.pi * k) / 28.0 + ((k * 19) % 7) * 0.04,
+                0.75 + ((k * 31) % 10) * 0.12,
+                max(4, int((4 + (k % 5) * 2) * (w / 960.0))),
+            )
+            for k in range(28)
+        ]
+        # Deterministic billowing fireball/smoke cloud lobes (angle, dist_ratio, radius_ratio)
+        lobes = [
+            (
+                (2.0 * math.pi * k) / 14.0 + ((k * 13) % 5) * 0.07,
+                0.36 + ((k * 17) % 6) * 0.09,
+                0.28 + ((k * 23) % 5) * 0.05,
+            )
+            for k in range(14)
+        ]
+
+        for f_idx in range(max(12, num_frames)):
+            p = f_idx / max(1, num_frames - 1)  # 0.0 -> 1.0 lifecycle
+            img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+
+            # 1. Blinding ignition flash screen wash (frames 0..3)
+            if p < 0.22:
+                flash_a = int(210 * (1.0 - p / 0.22))
+                draw.rectangle([0, 0, w, h], fill=(255, 240, 190, flash_a))
+
+            # 2. Expanding shockwave ring (frames 0..10)
+            if p < 0.55:
+                ring_p = p / 0.55
+                ring_r = int(base_r * (0.25 + 1.45 * ring_p))
+                ring_a = int(235 * (1.0 - ring_p))
+                ring_w = max(3, int(22 * (1.0 - ring_p) * (w / 960.0)))
+                draw.ellipse(
+                    [cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r],
+                    outline=(255, 232, 130, ring_a),
+                    width=ring_w,
+                )
+
+            # 3. Billowing dark smoke ring (expands & lingers from p=0.25 -> 1.0)
+            if p >= 0.20:
+                smoke_p = (p - 0.20) / 0.80
+                fade_out = 1.0 - max(0.0, (smoke_p - 0.45) / 0.55)
+                smoke_a = int(205 * min(1.0, smoke_p * 3.0) * fade_out)
+                if smoke_a > 4:
+                    for ang, dist_r, rad_r in lobes:
+                        dist = base_r * dist_r * (0.55 + 1.15 * smoke_p)
+                        rad = int(base_r * rad_r * (0.85 + 0.75 * smoke_p))
+                        lx = cx + int(dist * math.cos(ang))
+                        ly = cy + int(dist * math.sin(ang))
+                        draw.ellipse(
+                            [lx - rad, ly - rad, lx + rad, ly + rad],
+                            fill=(38, 30, 28, smoke_a),
+                        )
+
+            # 4. Jagged fiery orange/crimson/yellow fireball lobes (peaks p=0.15..0.55)
+            if p < 0.82:
+                fire_env = min(1.0, p / 0.14) * max(0.0, 1.0 - max(0.0, (p - 0.35) / 0.47))
+                if fire_env > 0.02:
+                    expand = 0.30 + 1.05 * min(1.0, p * 1.45)
+                    for idx_l, (ang, dist_r, rad_r) in enumerate(lobes):
+                        dist = base_r * dist_r * expand
+                        rad = int(base_r * rad_r * expand)
+                        lx = cx + int(dist * math.cos(ang))
+                        ly = cy + int(dist * math.sin(ang))
+                        if idx_l % 2 == 0:
+                            color = (255, 92, 12, int(235 * fire_env))
+                        else:
+                            color = (255, 178, 28, int(240 * fire_env))
+                        draw.ellipse([lx - rad, ly - rad, lx + rad, ly + rad], fill=color)
+
+                    # Bright white-yellow core
+                    core_r = int(base_r * (0.55 * (1.0 - p * 0.65)))
+                    if core_r > 8:
+                        draw.ellipse(
+                            [cx - core_r, cy - core_r, cx + core_r, cy + core_r],
+                            fill=(255, 248, 200, int(245 * fire_env)),
+                        )
+
+            # 5. Flying hot sparks & debris streaks radiating outward
+            spark_a = int(250 * max(0.0, 1.0 - p))
+            if spark_a > 10:
+                for ang, spd, sz in sparks:
+                    d_head = base_r * (0.15 + 1.55 * p * spd)
+                    d_tail = max(0.0, d_head - base_r * 0.16 * spd)
+                    hx = cx + int(d_head * math.cos(ang))
+                    hy = cy + int(d_head * math.sin(ang))
+                    tx = cx + int(d_tail * math.cos(ang))
+                    ty = cy + int(d_tail * math.sin(ang))
+                    draw.line(
+                        [(tx, ty), (hx, hy)], fill=(255, 210, 60, spark_a), width=max(2, sz // 2)
+                    )
+                    draw.ellipse(
+                        [hx - sz, hy - sz, hx + sz, hy + sz],
+                        fill=(255, 250, 210, spark_a),
+                    )
+
+            img.save(seq_dir / f"frame_{f_idx:03d}.png", format="PNG")
+        return seq_dir
+
+    def render_smpte_bars(
+        self,
+        *,
+        name: str = "smpte_bars",
+        resolution: Resolution = Resolution.HD_1080P,
+    ) -> Path:
+        """Render classic SMPTE TV color bars with retro scanlines for Muzska hard cuts."""
+        w, h = resolution.dimensions
+        out_path = self.output_dir / f"{name}.png"
+        img = Image.new("RGB", (w, h), (16, 16, 16))
+        draw = ImageDraw.Draw(img)
+
+        top_h = int(h * 0.67)
+        mid_h = int(h * 0.75)
+        top_colors = [
+            (192, 192, 192),  # Silver
+            (192, 192, 0),  # Yellow
+            (0, 192, 192),  # Cyan
+            (0, 192, 0),  # Green
+            (192, 0, 192),  # Magenta
+            (192, 0, 0),  # Red
+            (0, 0, 192),  # Blue
+        ]
+        mid_colors = [
+            (0, 0, 192),
+            (19, 19, 19),
+            (192, 0, 192),
+            (19, 19, 19),
+            (0, 192, 192),
+            (19, 19, 19),
+            (192, 192, 192),
+        ]
+        bar_w = w / 7.0
+        for i in range(7):
+            x1 = int(round(i * bar_w))
+            x2 = int(round((i + 1) * bar_w))
+            draw.rectangle([x1, 0, x2, top_h], fill=top_colors[i])
+            draw.rectangle([x1, top_h, x2, mid_h], fill=mid_colors[i])
+
+        # Bottom PLUGE / retro TV blocks
+        bot_blocks = [
+            (0.0, 0.18, (0, 33, 76)),
+            (0.18, 0.36, (255, 255, 255)),
+            (0.36, 0.54, (50, 0, 106)),
+            (0.54, 0.72, (19, 19, 19)),
+            (0.72, 0.86, (9, 9, 9)),
+            (0.86, 1.0, (29, 29, 29)),
+        ]
+        for r1, r2, col in bot_blocks:
+            draw.rectangle([int(w * r1), mid_h, int(w * r2), h], fill=col)
+
+        # Subtle CRT scanlines
+        for y in range(0, h, 4):
+            draw.line([(0, y), (w, y)], fill=(0, 0, 0), width=1)
+
+        # Center dark retro broadcast stamp
+        scale = w / 1920.0
+        box_w, box_h = int(680 * scale), int(110 * scale)
+        bx1, by1 = (w - box_w) // 2, (h - box_h) // 2
+        draw.rectangle([bx1, by1, bx1 + box_w, by1 + box_h], fill=(10, 10, 14))
+        draw.rectangle(
+            [bx1, by1, bx1 + box_w, by1 + box_h],
+            outline=(255, 255, 255),
+            width=max(3, int(4 * scale)),
+        )
+        font = _load_font(int(44 * scale), bold=True)
+        label = "CORTE TÉCNICO // BEEP"
+        bbox = draw.textbbox((0, 0), label, font=font)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        draw.text(
+            (bx1 + (box_w - tw) // 2, by1 + (box_h - th) // 2 - int(4 * scale)),
+            label,
+            font=font,
+            fill=(255, 255, 255),
+        )
+
+        img.save(out_path, format="PNG")
+        return out_path
+
+    def render_static_frames(
+        self,
+        *,
+        name: str = "tv_static",
+        resolution: Resolution = Resolution.HD_1080P,
+        num_frames: int = 8,
+    ) -> Path:
+        """Render animated gritty TV snow static frames (`frame_000.png` ..)."""
+        seq_dir = self.output_dir / name
+        seq_dir.mkdir(parents=True, exist_ok=True)
+        # Render coarse 240x135 snow grain and nearest-neighbor upscale for chunky TV static.
+        gw, gh = 240, 135
+        full_w, full_h = resolution.dimensions
+        for f_idx in range(max(4, num_frames)):
+            seed = (f_idx + 1) * 7919
+            grain = Image.new("RGB", (gw, gh))
+            px = grain.load()
+            assert px is not None
+            for y in range(gh):
+                row_band = (y + f_idx * 11) % 29 == 0
+                for x in range(gw):
+                    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+                    v = (seed >> 16) & 0xFF
+                    if row_band:
+                        # Subtle chromatic tear line
+                        px[x, y] = (min(255, v + 50), v // 2, min(255, v + 30))
+                    else:
+                        px[x, y] = (v, v, v)
+            upscaled = grain.resize((full_w, full_h), Image.Resampling.NEAREST)
+            upscaled.save(seq_dir / f"frame_{f_idx:03d}.png", format="PNG")
+        return seq_dir

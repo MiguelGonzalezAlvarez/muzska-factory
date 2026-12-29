@@ -23,10 +23,13 @@ SUPPORTED_SFX_CUES: tuple[str, ...] = (
     "dramatic-choir-hit",
     "cash-register",
     "sad-violin-short",
+    "violin-sad",
     "crickets-deadpan",
     "smash-cut-whoosh",
     "explosion",
     "flash-boom",
+    "smpte-beep",
+    "static-zap",
 )
 
 
@@ -38,6 +41,13 @@ def normalize_sfx_name(cue: str) -> str:
         "explos": "explosion",
         "flash-boom": "flash-boom",
         "flash": "flash-boom",
+        "smpte-beep": "smpte-beep",
+        "smpte": "smpte-beep",
+        "beep": "smpte-beep",
+        "static-zap": "static-zap",
+        "static": "static-zap",
+        "zap": "static-zap",
+        "violin-sad": "violin-sad",
         "bass-drop": "vine-boom",
         "scratch": "record-scratch",
         "boom": "vine-boom",
@@ -184,43 +194,103 @@ def synthesize_sfx_cue(cue: str, output_path: Path) -> Path:
             samples.append(0.32 * mod * chirp)
 
     elif canonical == "explosion":
-        dur = 1.15
+        # Massive crunchy YouTube-montage boom: sub-bass drop + bandpass roar + debris crackle.
+        dur = 1.10
         n = int(SAMPLE_RATE * dur)
         phase = 0.0
-        lowpass = 0.0
+        lp1 = 0.0
+        lp2 = 0.0
         for i in range(n):
             t = i / SAMPLE_RATE
-            # Deep sub-bass detonation drop (82 Hz -> 22 Hz)
-            freq = 22.0 + 60.0 * math.exp(-t * 6.5)
+            freq = 20.0 + 80.0 * math.exp(-t * 7.5)
             phase += 2.0 * math.pi * freq / SAMPLE_RATE
-            sub_env = math.exp(-t * 3.0) * min(1.0, t / 0.005)
-            sub = math.sin(phase) + 0.45 * math.sin(phase * 1.5)
-            # Layered filtered white-noise roar + high crackle transient
+            sub_env = math.exp(-t * 2.8) * min(1.0, t / 0.004)
+            sub = math.sin(phase) + 0.55 * math.sin(phase * 1.5) + 0.25 * math.sin(phase * 2.0)
             raw_noise = _pseudo_noise(i * 11 + 3)
-            alpha = 0.06 + 0.30 * math.exp(-t * 4.5)
-            lowpass = lowpass + alpha * (raw_noise - lowpass)
-            roar_env = math.exp(-t * 2.6) * min(1.0, t / 0.006)
-            crack = 0.40 * raw_noise * math.exp(-t * 28.0)
-            samples.append(
-                math.tanh((0.68 * sub_env * sub + 0.85 * roar_env * lowpass + crack) * 1.35)
-            )
+            # Bandpass roar (difference of two 1-pole lowpass filters)
+            lp1 += (0.04 + 0.24 * math.exp(-t * 3.8)) * (raw_noise - lp1)
+            lp2 += 0.015 * (raw_noise - lp2)
+            roar = (lp1 - lp2 * 0.45) * math.exp(-t * 2.2) * min(1.0, t / 0.005)
+            # Crunchy debris crackle bursts in the first 0.55s
+            debris_gate = 1.0 if ((i // 260) % 5 == 0 and t < 0.55) else 0.15
+            crackle = 0.55 * raw_noise * debris_gate * math.exp(-t * 7.5)
+            samples.append(math.tanh((0.82 * sub_env * sub + 1.05 * roar + crackle) * 1.45))
 
     elif canonical == "flash-boom":
-        dur = 0.90
+        dur = 0.95
         n = int(SAMPLE_RATE * dur)
         phase = 0.0
-        lowpass = 0.0
+        lp = 0.0
         for i in range(n):
             t = i / SAMPLE_RATE
-            # Sharp flash transient + deep sub-drop + shockwave tail
-            freq = 28.0 + 110.0 * math.exp(-t * 10.0)
+            freq = 24.0 + 125.0 * math.exp(-t * 9.5)
             phase += 2.0 * math.pi * freq / SAMPLE_RATE
-            sub = math.sin(phase) * math.exp(-t * 3.6) * min(1.0, t / 0.003)
-            flash_ping = math.sin(2.0 * math.pi * 2400.0 * t) * math.exp(-t * 22.0) * 0.38
+            sub = (
+                (math.sin(phase) + 0.4 * math.sin(phase * 2.0))
+                * math.exp(-t * 3.2)
+                * min(1.0, t / 0.003)
+            )
+            flash_ping = (
+                0.45 * math.sin(2.0 * math.pi * 2350.0 * t)
+                + 0.25 * math.sin(2.0 * math.pi * 3520.0 * t)
+            ) * math.exp(-t * 18.0)
             raw_noise = _pseudo_noise(i * 13 + 5)
-            lowpass = lowpass + 0.14 * (raw_noise - lowpass)
-            shock = 0.65 * lowpass * math.exp(-t * 3.8)
-            samples.append(math.tanh((0.75 * sub + flash_ping + shock) * 1.3))
+            lp += 0.16 * (raw_noise - lp)
+            shock = 0.85 * lp * math.exp(-t * 3.2)
+            samples.append(math.tanh((0.85 * sub + flash_ping + shock) * 1.4))
+
+    elif canonical == "smpte-beep":
+        # Classic 1000 Hz TV color-bar censorship / hard-cut beep (~0.40s).
+        dur = 0.40
+        n = int(SAMPLE_RATE * dur)
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            env = min(1.0, t / 0.004) * min(1.0, max(0.0, (dur - t) / 0.006))
+            tone = math.sin(2.0 * math.pi * 1000.0 * t)
+            samples.append(0.55 * env * tone)
+
+    elif canonical == "static-zap":
+        # Gritty TV snow static noise burst with electrical zap transient (~0.35s).
+        dur = 0.35
+        n = int(SAMPLE_RATE * dur)
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            env = min(1.0, t / 0.005) * min(1.0, max(0.0, (dur - t) / 0.025))
+            snow = _pseudo_noise(i * 17 + 29)
+            hum = 0.25 * math.sin(2.0 * math.pi * 120.0 * t)
+            zap = (
+                0.45
+                * math.sin(2.0 * math.pi * (900.0 + 1800.0 * math.exp(-t * 25.0)) * t)
+                * math.exp(-t * 16.0)
+            )
+            samples.append(0.58 * env * math.tanh(snow * 0.9 + hum + zap))
+
+    elif canonical == "violin-sad":
+        # Tragic descending synth-violin sting for bw-zoom moments (~1.8s).
+        dur = 1.80
+        n = int(SAMPLE_RATE * dur)
+        phase = 0.0
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            # Melancholic minor descent: D5 -> C5 -> Bb4 -> A4
+            if t < 0.45:
+                base_freq = 587.33
+            elif t < 0.90:
+                base_freq = 523.25
+            elif t < 1.35:
+                base_freq = 466.16
+            else:
+                base_freq = 440.0
+            vibrato = 6.0 * math.sin(2.0 * math.pi * 5.8 * t)
+            phase += 2.0 * math.pi * (base_freq + vibrato) / SAMPLE_RATE
+            env = min(1.0, t / 0.09) * min(1.0, max(0.0, (dur - t) / 0.28))
+            sig = (
+                0.55 * math.sin(phase)
+                + 0.26 * math.sin(2.0 * phase)
+                + 0.14 * math.sin(3.0 * phase)
+                + 0.08 * math.sin(4.0 * phase)
+            )
+            samples.append(0.52 * env * sig)
 
     else:  # smash-cut-whoosh
         dur = 0.38
