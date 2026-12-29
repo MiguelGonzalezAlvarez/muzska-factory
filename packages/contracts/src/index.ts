@@ -122,6 +122,26 @@ export type HyperFrameOverlayType = z.infer<typeof HyperFrameOverlayTypeSchema>;
 export const HyperFrameAnimationSchema = z.enum(["zoom", "shake", "pop", "slide", "none"]);
 export type HyperFrameAnimation = z.infer<typeof HyperFrameAnimationSchema>;
 
+export const TransitionTypeSchema = z.enum([
+  "hard-cut",
+  "smpte-cut",
+  "static-glitch",
+  "whip-pan",
+  "flash-white",
+  "zoom-cut",
+]);
+export type TransitionType = z.infer<typeof TransitionTypeSchema>;
+
+export const VisualEffectSchema = z.enum([
+  "none",
+  "explosion",
+  "bw-zoom",
+  "rage-red",
+  "shake",
+  "glitch",
+]);
+export type VisualEffect = z.infer<typeof VisualEffectSchema>;
+
 export const HyperFrameOverlaySchema = z.object({
   type: HyperFrameOverlayTypeSchema,
   text: z.string(),
@@ -145,6 +165,8 @@ export const ScriptSceneSchema = z.object({
   sfxCue: z.string().min(1),
   bRollQuery: z.string().min(1),
   pacingNote: z.string().min(1),
+  transitionIn: TransitionTypeSchema.optional(),
+  visualEffect: VisualEffectSchema.optional(),
 });
 export type ScriptScene = z.infer<typeof ScriptSceneSchema>;
 
@@ -263,6 +285,8 @@ export const MediaManifestSceneSchema = z.object({
   bRollQuery: z.string().min(1),
   sfxCue: z.string().min(1),
   hyperFrameOverlay: HyperFrameOverlaySchema,
+  transitionIn: TransitionTypeSchema.optional(),
+  visualEffect: VisualEffectSchema.optional(),
 });
 export type MediaManifestScene = z.infer<typeof MediaManifestSceneSchema>;
 

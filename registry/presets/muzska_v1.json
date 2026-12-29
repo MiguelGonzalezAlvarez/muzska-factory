@@ -149,11 +149,12 @@
     }
   ],
   "visualGagConventions": [
-    "Hard zoom-in (120-140%) with camera shake on punchlines and exasperated rhetorical questions.",
-    "High-contrast bold yellow/white impact popups with black stroke for sarcastic annotations.",
-    "Freeze-frame + grayscale desaturation + sad violin/record-scratch when highlighting a blatant flaw.",
-    "Chapter title cards styled as gritty 'PONIENDO A PARIR' banners every act transition.",
-    "Rapid B-roll cuts every 12-18 seconds so the screen is never a static gameplay loop."
+    "Animated multi-frame explosion bursts with fireball, smoke ring, sparks, and violent camera shake on major punchlines, title slams, and verdict drops.",
+    "SMPTE TV color-bar cuts (smpte-cut + smpte-beep) and TV static glitch transitions (static-glitch + static-zap) for abrupt comedic interruptions and act resets.",
+    "B&W tragic zoom-ins (bw-zoom) with grayscale desaturation and vignette when highlighting catastrophic design flaws or existential despair.",
+    "Red anger tint + violent camera shake (rage-red) during Act 4 rant climaxes and absurdist escalations.",
+    "High-contrast bold yellow/white impact popups with black stroke for sarcastic annotations, and NO burned-in subtitles by default so the screen stays clean and dynamic.",
+    "Rapid B-roll cuts and mid-scene punch-in jump cuts so the screen is never a static gameplay loop."
   ],
   "audioCues": {
     "sfxPalette": [
@@ -166,7 +167,9 @@
       "crickets-deadpan",
       "dramatic-choir-hit",
       "explosion",
-      "flash-boom"
+      "flash-boom",
+      "smpte-beep",
+      "static-zap"
     ],
     "musicMoods": [
       "upbeat-ironic-elevator-jazz",

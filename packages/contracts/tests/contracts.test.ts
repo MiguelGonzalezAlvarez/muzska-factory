@@ -7,7 +7,9 @@ import {
   MuzskaStyleDNASchema,
   ResearchDossierSchema,
   ScriptDocumentSchema,
+  TransitionTypeSchema,
   VideoJobRequestSchema,
+  VisualEffectSchema,
   isProductionDurationCompliant,
 } from "../src/index.ts";
 
@@ -115,6 +117,9 @@ describe("@muzska/contracts schemas", () => {
     expect(dna.voice.forbiddenCliches).toContain("es un videojuego de");
     expect(dna.audioCues.sfxPalette).toContain("explosion");
     expect(dna.audioCues.sfxPalette).toContain("flash-boom");
+    expect(dna.audioCues.sfxPalette).toContain("smpte-beep");
+    expect(dna.audioCues.sfxPalette).toContain("static-zap");
+    expect(dna.visualGagConventions.join(" ").toLowerCase()).toContain("no burned-in subtitles");
     expect(dna.actStructure.length).toBe(6);
     const totalPercent = dna.actStructure.reduce(
       (sum, act) => sum + act.targetPercentOfDuration,
@@ -200,5 +205,41 @@ describe("@muzska/contracts schemas", () => {
     expect(scriptWithNewFields.acts[0]?.scenes[0]?.ttsNarration).toBe(
       "Te quiero, Dárk Sóuls dos... pero me haces daño.",
     );
+  });
+
+  test("v4 Muzska transitionIn and visualEffect fields validate on script and manifest scenes", () => {
+    expect(TransitionTypeSchema.parse("smpte-cut")).toBe("smpte-cut");
+    expect(VisualEffectSchema.parse("explosion")).toBe("explosion");
+
+    const manifest = MediaPipelineManifestSchema.parse({
+      jobId: "job-v4",
+      title: "Monster Hunter World",
+      outputPath: "output/mhw.mp4",
+      voiceover: {},
+      captions: {},
+      audio: {},
+      scenes: [
+        {
+          sceneId: "s1",
+          actNumber: 1,
+          narration: "Esto va a explotar.",
+          ttsNarration: "Esto va a explotar.",
+          estimatedSeconds: 8,
+          visualCue: "Animated explosion burst",
+          bRollQuery: "Monster Hunter World Rathalos",
+          sfxCue: "explosion",
+          hyperFrameOverlay: {
+            type: "title-card",
+            text: "PONIENDO A PARIR: MONSTER HUNTER WORLD",
+            animation: "shake",
+          },
+          transitionIn: "smpte-cut",
+          visualEffect: "explosion",
+        },
+      ],
+    });
+
+    expect(manifest.scenes[0]?.transitionIn).toBe("smpte-cut");
+    expect(manifest.scenes[0]?.visualEffect).toBe("explosion");
   });
 });
