@@ -546,7 +546,7 @@ ref_text = payload["ref_text"]
 speed = float(payload.get("speed", 0.90))
 nfe_step = int(payload.get("nfe_step", 28))
 cfg_strength = float(payload.get("cfg_strength", 2.0))
-pause_seconds = float(payload.get("pause_seconds", 0.22))
+pause_seconds = float(payload.get("pause_seconds", 0.45))
 items = payload["items"]
 
 import numpy as np
@@ -579,14 +579,17 @@ for item in items:
             nfe_step=nfe_step,
             cfg_strength=cfg_strength,
             speed=speed,
-            remove_silence=True,
+            remove_silence=False,
         )
         sr_out = sr
         arr = np.asarray(wav, dtype=np.float32).squeeze()
         if arr.size:
             parts.append(arr)
             if idx + 1 < len(chunks):
-                parts.append(np.zeros(int(sr_out * pause_seconds), dtype=np.float32))
+                extra_breath = 0.22 if text.rstrip().endswith(("?", "...", "…")) else 0.0
+                parts.append(
+                    np.zeros(int(sr_out * (pause_seconds + extra_breath)), dtype=np.float32)
+                )
     out_path = item["output_path"]
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     combined = np.concatenate(parts) if parts else np.zeros(sr_out, dtype=np.float32)
@@ -622,7 +625,7 @@ class F5SpanishTTS:
         speed: float = 0.90,
         nfe_step: int = 28,
         cfg_strength: float = 2.0,
-        pause_seconds: float = 0.22,
+        pause_seconds: float = 0.45,
     ) -> None:
         env_py = os.environ.get("MUZSKA_F5_PYTHON")
         self.python_bin = (
@@ -742,9 +745,7 @@ class F5SpanishTTS:
                 encoding="utf-8",
             )
             env_timeout = os.environ.get("MUZSKA_F5_TIMEOUT_SECONDS")
-            effective_timeout = (
-                int(env_timeout) if env_timeout else max(timeout, 900 * len(items))
-            )
+            effective_timeout = int(env_timeout) if env_timeout else max(timeout, 900 * len(items))
             with _LOCAL_CLONE_LOCK:
                 res = subprocess.run(
                     [str(self.python_bin), "-c", _F5_BATCH_SCRIPT, str(job_json)],

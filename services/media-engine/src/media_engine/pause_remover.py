@@ -45,11 +45,12 @@ class PauseRemover:
         input_path: Path,
         output_path: Path,
         *,
-        margin_seconds: float = 0.12,
-        silence_threshold: float = 0.04,
+        margin_seconds: float = 0.22,
+        silence_threshold: float = 0.025,
+        max_pause_ms: int = 550,
         prefer_ffmpeg: bool = False,
     ) -> PauseRemovalResult:
-        """Remove dead pauses from an audio/video file."""
+        """Trim overly long dead air while preserving natural human breaths & comedic pauses."""
         input_path = input_path.resolve()
         output_path = output_path.resolve()
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,6 +58,8 @@ class PauseRemover:
             raise FileNotFoundError(f"Input media not found: {input_path}")
 
         original_dur = probe_audio_duration(input_path)
+        effective_margin = max(0.18, margin_seconds)
+        effective_threshold = min(silence_threshold, 0.03)
 
         if not prefer_ffmpeg and self.auto_editor_bin:
             try:
@@ -64,8 +67,8 @@ class PauseRemover:
                     input_path,
                     output_path,
                     original_dur=original_dur,
-                    margin_seconds=margin_seconds,
-                    silence_threshold=silence_threshold,
+                    margin_seconds=effective_margin,
+                    silence_threshold=effective_threshold,
                 )
             except RuntimeError:
                 pass
@@ -74,7 +77,8 @@ class PauseRemover:
             input_path,
             output_path,
             original_dur=original_dur,
-            silence_threshold=silence_threshold,
+            silence_threshold=effective_threshold,
+            max_pause_ms=max_pause_ms,
         )
 
     def _run_auto_editor(
@@ -116,11 +120,14 @@ class PauseRemover:
         *,
         original_dur: float,
         silence_threshold: float,
+        max_pause_ms: int = 550,
     ) -> PauseRemovalResult:
-        threshold_db = -35 if silence_threshold <= 0.05 else -28
+        threshold_db = -38 if silence_threshold <= 0.03 else -32
+        keep_pause_s = max(0.35, min(1.0, max_pause_ms / 1000.0))
         audio_filter = (
             f"silenceremove=start_periods=1:start_duration=0.05:start_threshold={threshold_db}dB:"
-            f"stop_periods=-1:stop_duration=0.35:stop_threshold={threshold_db}dB"
+            f"stop_periods=-1:stop_duration={keep_pause_s:.2f}:stop_threshold={threshold_db}dB:"
+            f"stop_silence={min(0.45, keep_pause_s):.2f}"
         )
         cmd = [
             self.ffmpeg_bin,

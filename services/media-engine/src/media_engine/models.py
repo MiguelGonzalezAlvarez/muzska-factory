@@ -159,16 +159,16 @@ class VoiceoverConfig(CamelModel):
     pitch: str = "+0Hz"
     target_wpm: int = Field(default=165, ge=80, le=260)
     remove_pauses: bool = True
-    max_pause_ms: int = Field(default=220, ge=50, le=1000)
+    max_pause_ms: int = Field(default=550, ge=50, le=2000)
 
 
 class CaptionConfig(CamelModel):
-    """WhisperX / subtitle generation configuration."""
+    """WhisperX / subtitle generation configuration (disabled by default; opt-in only)."""
 
-    enabled: bool = True
+    enabled: bool = False
     engine: Literal["whisperx", "fallback"] = "whisperx"
     format: Literal["ass", "srt"] = "ass"
-    burn_in: bool = True
+    burn_in: bool = False
     highlight_color: str = "&H0000D7FF"  # ASS BGR gold/yellow highlight
     max_words_per_line: int = Field(default=6, ge=1, le=14)
     font_name: str = "DejaVu Sans"
@@ -193,8 +193,8 @@ class AudioMixConfig(CamelModel):
         ),
     )
     remove_pauses: bool = True
-    pause_margin_seconds: float = Field(default=0.12, ge=0.0, le=1.0)
-    silence_threshold: float = Field(default=0.04, ge=0.005, le=0.5)
+    pause_margin_seconds: float = Field(default=0.22, ge=0.0, le=1.0)
+    silence_threshold: float = Field(default=0.025, ge=0.005, le=0.5)
 
 
 class SceneSpec(CamelModel):
@@ -204,6 +204,10 @@ class SceneSpec(CamelModel):
     act: str = "Acto I"
     act_number: int | None = None
     narration: str = Field(min_length=1)
+    tts_narration: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("tts_narration", "ttsNarration"),
+    )
     estimated_seconds: float = Field(default=15.0, gt=0.0)
     visual_cue: str = ""
     b_roll_query: str = ""

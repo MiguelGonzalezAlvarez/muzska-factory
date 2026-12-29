@@ -25,6 +25,8 @@ SUPPORTED_SFX_CUES: tuple[str, ...] = (
     "sad-violin-short",
     "crickets-deadpan",
     "smash-cut-whoosh",
+    "explosion",
+    "flash-boom",
 )
 
 
@@ -32,6 +34,11 @@ def normalize_sfx_name(cue: str) -> str:
     """Normalize cue identifiers (underscores, whitespace, casing) to canonical kebab-case."""
     cleaned = cue.strip().lower().replace("_", "-").replace(" ", "-")
     aliases = {
+        "explosion": "explosion",
+        "explos": "explosion",
+        "flash-boom": "flash-boom",
+        "flash": "flash-boom",
+        "bass-drop": "vine-boom",
         "scratch": "record-scratch",
         "boom": "vine-boom",
         "alert": "metal-gear-alert",
@@ -175,6 +182,45 @@ def synthesize_sfx_cue(cue: str, output_path: Path) -> Path:
                 2.0 * math.pi * 4520.0 * t
             )
             samples.append(0.32 * mod * chirp)
+
+    elif canonical == "explosion":
+        dur = 1.15
+        n = int(SAMPLE_RATE * dur)
+        phase = 0.0
+        lowpass = 0.0
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            # Deep sub-bass detonation drop (82 Hz -> 22 Hz)
+            freq = 22.0 + 60.0 * math.exp(-t * 6.5)
+            phase += 2.0 * math.pi * freq / SAMPLE_RATE
+            sub_env = math.exp(-t * 3.0) * min(1.0, t / 0.005)
+            sub = math.sin(phase) + 0.45 * math.sin(phase * 1.5)
+            # Layered filtered white-noise roar + high crackle transient
+            raw_noise = _pseudo_noise(i * 11 + 3)
+            alpha = 0.06 + 0.30 * math.exp(-t * 4.5)
+            lowpass = lowpass + alpha * (raw_noise - lowpass)
+            roar_env = math.exp(-t * 2.6) * min(1.0, t / 0.006)
+            crack = 0.40 * raw_noise * math.exp(-t * 28.0)
+            samples.append(
+                math.tanh((0.68 * sub_env * sub + 0.85 * roar_env * lowpass + crack) * 1.35)
+            )
+
+    elif canonical == "flash-boom":
+        dur = 0.90
+        n = int(SAMPLE_RATE * dur)
+        phase = 0.0
+        lowpass = 0.0
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            # Sharp flash transient + deep sub-drop + shockwave tail
+            freq = 28.0 + 110.0 * math.exp(-t * 10.0)
+            phase += 2.0 * math.pi * freq / SAMPLE_RATE
+            sub = math.sin(phase) * math.exp(-t * 3.6) * min(1.0, t / 0.003)
+            flash_ping = math.sin(2.0 * math.pi * 2400.0 * t) * math.exp(-t * 22.0) * 0.38
+            raw_noise = _pseudo_noise(i * 13 + 5)
+            lowpass = lowpass + 0.14 * (raw_noise - lowpass)
+            shock = 0.65 * lowpass * math.exp(-t * 3.8)
+            samples.append(math.tanh((0.75 * sub + flash_ping + shock) * 1.3))
 
     else:  # smash-cut-whoosh
         dur = 0.38

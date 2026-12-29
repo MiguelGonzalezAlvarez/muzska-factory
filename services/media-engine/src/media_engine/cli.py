@@ -163,9 +163,7 @@ def cmd_render(args: argparse.Namespace) -> int:
     if args.voice_provider:
         manifest = manifest.model_copy(
             update={
-                "voiceover": manifest.voiceover.model_copy(
-                    update={"provider": args.voice_provider}
-                )
+                "voiceover": manifest.voiceover.model_copy(update={"provider": args.voice_provider})
             }
         )
     if args.voice_ref:
@@ -180,6 +178,12 @@ def cmd_render(args: argparse.Namespace) -> int:
                 "voiceover": manifest.voiceover.model_copy(
                     update={"voice_ref_text": args.voice_ref_text}
                 )
+            }
+        )
+    if args.captions:
+        manifest = manifest.model_copy(
+            update={
+                "captions": manifest.captions.model_copy(update={"enabled": True, "burn_in": True})
             }
         )
     smoke = bool(args.smoke or manifest.smoke_mode)
@@ -270,6 +274,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--voice-ref-text",
         default=None,
         help="Optional reference transcript text or .txt file path for f5-spanish",
+    )
+    p_render.add_argument(
+        "--captions",
+        action="store_true",
+        default=False,
+        help="Opt-in: enable and burn in WhisperX/fallback ASS captions (disabled by default)",
     )
     p_render.set_defaults(func=cmd_render)
 

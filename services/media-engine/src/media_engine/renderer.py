@@ -27,19 +27,22 @@ from media_engine.clip_editor import ClipEditor
 from media_engine.hyperframes import HyperFramesGenerator, build_overlay_filter_complex
 from media_engine.ingestor import MediaIngestor
 from media_engine.models import (
+    KeyframeMotion,
     MediaPipelineManifest,
     RenderReport,
     SceneSpec,
     WordTimestamp,
 )
 from media_engine.pause_remover import PauseRemover
-from media_engine.sfx import generate_background_music, synthesize_sfx_cue
+from media_engine.sfx import generate_background_music, normalize_sfx_name, synthesize_sfx_cue
 from media_engine.tts import (
     SynthesisResult,
     VoiceoverSynthesizer,
     apply_act_prosody,
     probe_audio_duration,
 )
+
+EXPLOSIVE_SFX_CUES = {"explosion", "flash-boom", "bass-drop"}
 
 MEAN_VOL_RE = re.compile(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
 MAX_VOL_RE = re.compile(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
@@ -194,6 +197,7 @@ class VideoRenderer:
         *,
         smoke: bool,
         presynthesized: SynthesisResult | None = None,
+        trailing_breath_seconds: float = 0.0,
     ) -> _RenderedScene:
         raw_wav = work_dir / f"vo_raw_{idx:03d}_{scene.scene_id}.wav"
         target_dur = min(scene.estimated_seconds, 2.0) if smoke else None
@@ -201,11 +205,12 @@ class VideoRenderer:
         if smoke:
             vo_cfg = vo_cfg.model_copy(update={"provider": "offline"})
 
+        tts_text = (scene.tts_narration or scene.narration).strip()
         if presynthesized is not None:
             synth = presynthesized
         else:
             synth = self.tts.synthesize(
-                scene.narration,
+                tts_text,
                 raw_wav,
                 vo_cfg,
                 target_duration=target_dur,
@@ -218,15 +223,13 @@ class VideoRenderer:
         should_remove_pauses = manifest.audio_mix.remove_pauses and manifest.voiceover.remove_pauses
         if should_remove_pauses:
             tight_wav = work_dir / f"vo_tight_{idx:03d}_{scene.scene_id}.wav"
-            pause_margin = min(
-                manifest.audio_mix.pause_margin_seconds,
-                manifest.voiceover.max_pause_ms / 1000.0,
-            )
+            pause_margin = max(0.22, manifest.audio_mix.pause_margin_seconds)
             pause_res = self.pause_remover.tighten(
                 raw_wav,
                 tight_wav,
                 margin_seconds=pause_margin,
                 silence_threshold=manifest.audio_mix.silence_threshold,
+                max_pause_ms=manifest.voiceover.max_pause_ms,
                 prefer_ffmpeg=smoke,
             )
             final_wav = pause_res.output_path
@@ -240,7 +243,14 @@ class VideoRenderer:
             mixed_wav = work_dir / f"vo_sfx_{idx:03d}_{scene.scene_id}.wav"
             final_wav = self._mix_scene_sfx(final_wav, sfx_wav, mixed_wav)
 
-        # Scale word timings to the post-pause-removal scene duration.
+        # Add intentional inter-scene breathing room (audio silence + matching video duration).
+        breath_pad = max(0.0, trailing_breath_seconds)
+        if breath_pad > 0.0:
+            padded_wav = work_dir / f"vo_breath_{idx:03d}_{scene.scene_id}.wav"
+            final_wav = self._pad_audio_breath(final_wav, padded_wav, breath_pad)
+        total_scene_dur = scene_dur + breath_pad
+
+        # Scale word timings to the post-pause-removal speech duration (before trailing breath).
         scale_factor = scene_dur / synth.duration_seconds if synth.duration_seconds > 0 else 1.0
         scaled_words = [
             WordTimestamp(
@@ -254,7 +264,7 @@ class VideoRenderer:
 
         segment = clip_editor.select_and_cut(
             scene,
-            target_duration=scene_dur,
+            target_duration=total_scene_dur,
             resolution=manifest.resolution,
             fps=manifest.fps,
         )
@@ -272,16 +282,41 @@ class VideoRenderer:
                 rendered_overlay.png_path,
                 composited_scene,
                 spec=scene.hyper_frame_overlay,
-                scene_duration=scene_dur,
+                scene_duration=total_scene_dur,
                 resolution=manifest.resolution,
                 fps=manifest.fps,
             )
+
+        # Apply brief (~0.35s) explosive flash + micro camera-shake punch on high-impact scenes.
+        raw_sfx = (scene.sfx_cue or "").strip().lower().replace("_", "-")
+        is_explosive = (
+            raw_sfx in EXPLOSIVE_SFX_CUES
+            or normalize_sfx_name(raw_sfx) in {"explosion", "flash-boom"}
+            or (
+                scene.hyper_frame_overlay is not None
+                and scene.hyper_frame_overlay.motion is KeyframeMotion.SHAKE
+            )
+        )
+        if is_explosive:
+            flash_png = hyperframes.render_explosion_flash(
+                name=f"flash_{idx:03d}_{scene.scene_id}",
+                resolution=manifest.resolution,
+            )
+            impact_scene = work_dir / f"scene_impact_{idx:03d}_{scene.scene_id}.mp4"
+            self._apply_explosive_impact(
+                composited_scene,
+                flash_png,
+                impact_scene,
+                resolution=manifest.resolution,
+                impact_duration=0.35,
+            )
+            composited_scene = impact_scene
 
         return _RenderedScene(
             index=idx,
             video_path=composited_scene,
             audio_path=final_wav,
-            duration_seconds=scene_dur,
+            duration_seconds=total_scene_dur,
             word_timings=scaled_words,
             tts_backend=tts_backend,
             pause_backend=pause_backend,
@@ -313,7 +348,7 @@ class VideoRenderer:
             batch_items = [
                 (
                     f"s{idx:03d}",
-                    scene.narration,
+                    (scene.tts_narration or scene.narration).strip(),
                     work_dir / f"vo_raw_{idx:03d}_{scene.scene_id}.wav",
                 )
                 for idx, scene in enumerate(scenes)
@@ -336,6 +371,20 @@ class VideoRenderer:
                 if key in batch_res:
                     presynth_map[idx] = batch_res[key]
 
+        # Compute intentional inter-scene breathing gaps: 0.35s normal, 0.65s before a new act.
+        breath_gaps: list[float] = []
+        for idx, scene in enumerate(scenes):
+            if idx + 1 >= len(scenes):
+                breath_gaps.append(0.0)
+            else:
+                next_scene = scenes[idx + 1]
+                act_changed = (
+                    scene.act_number is not None
+                    and next_scene.act_number is not None
+                    and next_scene.act_number != scene.act_number
+                )
+                breath_gaps.append(0.65 if act_changed else 0.35)
+
         worker_count = min(self.max_workers, len(scenes))
         if worker_count > 1:
             with ThreadPoolExecutor(max_workers=worker_count) as pool:
@@ -350,6 +399,7 @@ class VideoRenderer:
                         hyperframes,
                         smoke=smoke,
                         presynthesized=presynth_map.get(idx),
+                        trailing_breath_seconds=breath_gaps[idx],
                     )
                     for idx, scene in enumerate(scenes)
                 ]
@@ -365,6 +415,7 @@ class VideoRenderer:
                     hyperframes,
                     smoke=smoke,
                     presynthesized=presynth_map.get(idx),
+                    trailing_breath_seconds=breath_gaps[idx],
                 )
                 for idx, scene in enumerate(scenes)
             ]
@@ -481,6 +532,75 @@ class VideoRenderer:
             smoke_mode=smoke,
             warnings=warnings,
         )
+
+    def _pad_audio_breath(self, voice_wav: Path, output_wav: Path, pad_seconds: float) -> Path:
+        """Append clean silence to the end of a scene WAV for natural breathing room."""
+        cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i",
+            str(voice_wav),
+            "-af",
+            f"apad=pad_dur={pad_seconds:.3f}",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            str(output_wav),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60)
+        if res.returncode != 0 or not output_wav.exists():
+            return voice_wav
+        return output_wav
+
+    def _apply_explosive_impact(
+        self,
+        clip_path: Path,
+        flash_png: Path,
+        output_path: Path,
+        *,
+        resolution,
+        impact_duration: float = 0.35,
+    ) -> None:
+        """Composite a brief explosive radial flash + micro camera-shake punch at scene start."""
+        width, height = resolution.dimensions
+        # Overscale by ~4% during the first `impact_duration` seconds so sinusoidal crop shake
+        # never exposes black edges, then overlay the radial flash PNG for `impact_duration`.
+        pad_w = width + 48
+        pad_h = height + 28
+        shake_x = f"if(lt(t,{impact_duration:.2f}),24+16*sin(65*t),24)"
+        shake_y = f"if(lt(t,{impact_duration:.2f}),14+10*cos(72*t),14)"
+        filter_complex = (
+            f"[0:v]scale={pad_w}:{pad_h},crop={width}:{height}:x='{shake_x}':y='{shake_y}'[shaken];"
+            f"[shaken][1:v]overlay=0:0:enable='between(t,0,{impact_duration:.2f})'[vout]"
+        )
+        cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i",
+            str(clip_path),
+            "-i",
+            str(flash_png),
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[vout]",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            str(output_path),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+        if res.returncode != 0:
+            shutil.copy2(clip_path, output_path)
 
     def _mix_scene_sfx(self, voice_wav: Path, sfx_wav: Path, output_wav: Path) -> Path:
         """Blend a procedural SFX stinger at scene entry (-7 dB relative to narration)."""

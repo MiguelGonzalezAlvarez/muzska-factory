@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -679,3 +680,53 @@ class HyperFramesGenerator:
             f"  </g>\n"
             f"</svg>\n"
         )
+
+    def render_explosion_flash(
+        self,
+        *,
+        name: str = "explosion_flash",
+        resolution: Resolution = Resolution.HD_1080P,
+    ) -> Path:
+        """Render a radial orange/yellow/white explosion-flash RGBA PNG overlay."""
+        width, height = resolution.dimensions
+        png_path = self.output_dir / f"{name}.png"
+        img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+
+        cx, cy = width // 2, height // 2
+        max_r = int(min(width, height) * 0.62)
+
+        # Layered concentric burst rings (outer fiery orange -> golden yellow -> white-hot core).
+        layers: list[tuple[float, tuple[int, int, int, int]]] = [
+            (1.00, (255, 84, 0, 55)),
+            (0.82, (255, 118, 0, 105)),
+            (0.64, (255, 168, 24, 155)),
+            (0.46, (255, 224, 82, 200)),
+            (0.28, (255, 248, 196, 232)),
+            (0.15, (255, 255, 255, 248)),
+        ]
+        for ratio, color in layers:
+            r = int(max_r * ratio)
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
+
+        # Sharp comic impact rays radiating from center.
+        ray_count = 16
+        for i in range(ray_count):
+            angle = (2.0 * math.pi * i) / ray_count
+            spread = 0.055 if i % 2 == 0 else 0.035
+            outer_r = int(max_r * (1.28 if i % 2 == 0 else 0.96))
+            inner_r = int(max_r * 0.14)
+            p1 = (
+                cx + int(inner_r * math.cos(angle - spread)),
+                cy + int(inner_r * math.sin(angle - spread)),
+            )
+            p2 = (cx + int(outer_r * math.cos(angle)), cy + int(outer_r * math.sin(angle)))
+            p3 = (
+                cx + int(inner_r * math.cos(angle + spread)),
+                cy + int(inner_r * math.sin(angle + spread)),
+            )
+            ray_color = (255, 238, 140, 195) if i % 2 == 0 else (255, 130, 20, 150)
+            draw.polygon([p1, p2, p3], fill=ray_color)
+
+        img.save(png_path, format="PNG")
+        return png_path
