@@ -43,15 +43,21 @@ cd services/media-engine && uv sync --dev
 
 ### Produce a Video
 
+Zero-flag defaults: **13-minute** full production, **auto-detected local cloned voice** (`f5-spanish` -> `local-clone` -> `edge-tts` fallback), automatic Peninsular Spanish (`es-ES`) phonetics, natural human breathing pauses (`maxPauseMs: 550`), **zero burned-in subtitles**, and full v4 Muzska89 editing (volumetric explosions, SMPTE color bars, TV static glitches, `bw-zoom`, `rage-red`, and `whip-pan` transitions).
+
 ```bash
-# Full >= 12-minute production (defaults: --type videogame --min-minutes 12 --resolution 1080p)
-bun run produce "Dark Souls II"
+# Full 13-minute production with your auto-detected cloned voice (zero flags needed!)
+bun run produce "Monster Hunter World"
 
-# Series or movie in 4K with auto-approved quality gates
-bun run produce "The Witcher" --type series --min-minutes 14 --resolution 4k --auto
+# Fast 2-minute multi-act test preview (great for checking voice + VFX + transitions)
+bun run produce "Monster Hunter World" --preview-minutes 2
 
-# Fast end-to-end smoke test (offline-safe, short render)
-bun run produce "Dark Souls II" --type videogame --auto --dry-run
+# Series or movie in 4K (optional --captions to enable burned-in subtitles, --interactive to pause at approval gate)
+bun run produce "The Witcher" --type series --resolution 4k
+bun run produce "Morbius" --type movie --preview-minutes 2
+
+# Instant offline smoke test (no network/GPU/voice weights required)
+bun run produce "Dark Souls II" --type videogame --dry-run
 ```
 
 ### Registry & Media Engine Commands

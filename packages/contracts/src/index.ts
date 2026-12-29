@@ -10,6 +10,7 @@ export const ResolutionSchema = z.enum(["1080p", "4k"]);
 export type Resolution = z.infer<typeof ResolutionSchema>;
 
 export const VoiceProviderSchema = z.enum([
+  "auto",
   "edge-tts",
   "elevenlabs",
   "gemini",
@@ -24,7 +25,8 @@ export type VoiceProvider = z.infer<typeof VoiceProviderSchema>;
 export const VideoJobRequestSchema = z.object({
   title: z.string().trim().min(1, "Title is required"),
   mediaType: MediaTypeSchema.default("videogame"),
-  minDurationMinutes: z.number().min(1).max(180).default(12),
+  minDurationMinutes: z.number().min(1).max(180).default(13),
+  previewMinutes: z.number().positive().max(60).optional(),
   resolution: ResolutionSchema.default("1080p"),
   styleTag: z.string().trim().min(1).default("@champion"),
   dryRun: z.boolean().optional().default(false),
@@ -299,7 +301,7 @@ export const MediaPipelineManifestSchema = z.object({
   smokeMode: z.boolean().default(false),
   outputPath: z.string().min(1),
   voiceover: z.object({
-    provider: VoiceProviderSchema.default("edge-tts"),
+    provider: VoiceProviderSchema.default("auto"),
     voice: z.string().min(1).default("es-ES-AlvaroNeural"),
     referenceAudioPath: z.string().min(1).optional(),
     referenceText: z.string().min(1).optional(),

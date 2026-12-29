@@ -14,14 +14,23 @@ import {
 } from "../src/index.ts";
 
 describe("@muzska/contracts schemas", () => {
-  test("VideoJobRequestSchema applies defaults for 12-min 1080p @champion job", () => {
+  test("VideoJobRequestSchema applies defaults for 13-min 1080p @champion job", () => {
     const parsed = VideoJobRequestSchema.parse({ title: "Dark Souls II" });
     expect(parsed.mediaType).toBe("videogame");
-    expect(parsed.minDurationMinutes).toBe(12);
+    expect(parsed.minDurationMinutes).toBe(13);
+    expect(parsed.previewMinutes).toBeUndefined();
     expect(parsed.resolution).toBe("1080p");
     expect(parsed.styleTag).toBe("@champion");
     expect(parsed.dryRun).toBe(false);
     expect(parsed.language).toBe("es-ES");
+
+    const preview = VideoJobRequestSchema.parse({
+      title: "Monster Hunter World",
+      previewMinutes: 2,
+      voiceProvider: "auto",
+    });
+    expect(preview.previewMinutes).toBe(2);
+    expect(preview.voiceProvider).toBe("auto");
   });
 
   test("ScriptDocumentSchema validates multi-act document and duration helper", () => {
@@ -98,6 +107,7 @@ describe("@muzska/contracts schemas", () => {
 
     expect(manifest.resolution).toBe("1080p");
     expect(manifest.targetDurationSeconds).toBe(720);
+    expect(manifest.voiceover.provider).toBe("auto");
     expect(manifest.voiceover.voice).toBe("es-ES-AlvaroNeural");
     expect(manifest.voiceover.maxPauseMs).toBe(550);
     expect(manifest.captions.enabled).toBe(false);
