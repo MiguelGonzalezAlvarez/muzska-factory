@@ -11,6 +11,7 @@ import {
   ScriptDocumentSchema,
   type ScriptScene,
 } from "@muzska/contracts";
+import { prepareTtsNarration } from "./phonetics.ts";
 
 /**
  * Calibrates script word count against real edge-tts (+6% rate) + auto-editor
@@ -156,7 +157,7 @@ export const DEFAULT_MUZSKA_STYLE_DNA: MuzskaStyleDNA = {
     targetWpm: DEFAULT_TARGET_WPM,
     minDurationSeconds: MIN_PRODUCTION_DURATION_SECONDS,
     minWordCount: MIN_CALIBRATED_WORD_COUNT,
-    maxPauseMs: 220,
+    maxPauseMs: 550,
     visualCueIntervalSeconds: 16,
   },
   actStructure: [
@@ -245,6 +246,8 @@ export const DEFAULT_MUZSKA_STYLE_DNA: MuzskaStyleDNA = {
     sfxPalette: [
       "record-scratch",
       "vine-boom",
+      "explosion",
+      "flash-boom",
       "metal-gear-alert",
       "sad-violin-short",
       "smash-cut-whoosh",
@@ -437,9 +440,9 @@ function buildDeterministicActs(
         overlayText: `PONIENDO A PARIR: ${title.toUpperCase()}`,
         overlaySubtext: media.titleCardSubtext,
         animation: "shake",
-        sfxCue: fx(1),
+        sfxCue: "explosion",
         bRollQuery: q(0),
-        pacingNote: "Energía alta de cabecera, ritmo rápido sin pausas muertas.",
+        pacingNote: "Energía alta de cabecera con golpe explosivo, pausa breve para respirar.",
       },
       {
         narration: `Antes de que salten los abogados de oficio en los comentarios acusándome de no captar la visión trascendental del equipo creativo: calma, fieras. Me he tragado ${title} de principio a créditos, con sus chispazos decentes y sus crímenes contra el sentido común. Spoiler: sale regular tirando a siniestro total.`,
@@ -686,9 +689,9 @@ function buildDeterministicActs(
         overlayText: "ACTO IV: ZONA DE RANT NUCLEAR",
         overlaySubtext: "Bajad el volumen por precaución",
         animation: "shake",
-        sfxCue: fx(2),
+        sfxCue: "flash-boom",
         bRollQuery: q(2),
-        pacingNote: "Aviso teatral antes de subir la intensidad al máximo.",
+        pacingNote: "Aviso teatral con destello explosivo antes de subir la intensidad al máximo.",
       },
       {
         narration: `Explícame, alma de cántaro, cómo es humanamente posible que tras horas de preparación el momento cumbre de ${title} se resuelva con semejante chapuza. ${contAt(1, "El debate interminable sobre si esta locura es arte incomprendido o un tropezón colosal.")} ${outrageCatch}`,
@@ -709,9 +712,9 @@ function buildDeterministicActs(
         overlayText: "STRIKE 1... 2... ¡FUERA!",
         overlaySubtext: "Criador de palomas en camino",
         animation: "shake",
-        sfxCue: fx(1),
+        sfxCue: "explosion",
         bRollQuery: q(3),
-        pacingNote: "Regla de tres cómica en aceleración.",
+        pacingNote: "Regla de tres cómica en aceleración rematada con explosión.",
       },
       {
         narration: `Y lo más insultante no es el tropiezo aislado, sino la chulería solemne con la que ${title} te lo planta delante esperando aplausos. Suenan coros operísticos a todo trapo, la cámara se mueve lenta creyéndose cine de culto, y mientras tanto la lógica interna pide rescate desde el sótano.`,
@@ -864,9 +867,9 @@ function buildDeterministicActs(
         overlayScore: media.trollScore,
         overlayBadge: "NOTA TROLL OFICIAL",
         animation: "shake",
-        sfxCue: fx(7),
+        sfxCue: "flash-boom",
         bRollQuery: q(7),
-        pacingNote: "Entrega triunfal y burlona de la nota troll no numérica.",
+        pacingNote: "Entrega triunfal y burlona de la nota troll no numérica con flash explosivo.",
       },
       {
         narration: `Y hasta aquí este Poniendo a Parir dedicado a ${title}. Dejad abajo si pensáis que he sido demasiado blando o si venís a por mí con antorchas. No os fiéis jamás del primer tráiler. ${outroCatch} ¡Chao!`,
@@ -1435,6 +1438,7 @@ function compileActsToScriptDocument(
         sceneId: `act${act.actNumber}_scene${String(idx + 1).padStart(2, "0")}`,
         actNumber: act.actNumber,
         narration: scene.narration,
+        ttsNarration: prepareTtsNarration(scene.narration),
         estimatedSeconds: seconds,
         wordCount: words,
         visualCue: scene.visualCue,

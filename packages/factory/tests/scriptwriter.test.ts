@@ -76,6 +76,18 @@ describe("MuzskaScriptwriter", () => {
       expect(sc.hyperFrameOverlay.badge).toBeDefined();
     }
 
+    // Phonetic ttsNarration is populated on every scene while display narration keeps proper orthography
+    for (const scene of allScenes) {
+      expect(scene.ttsNarration).toBeDefined();
+      expect(scene.ttsNarration).not.toContain("¡");
+      expect(scene.ttsNarration).not.toContain("¿");
+    }
+
+    // High-impact scenes use explosive Muzska89 SFX cues ("explosion", "flash-boom")
+    const sfxSet = new Set(allScenes.map((s) => s.sfxCue));
+    expect(sfxSet.has("explosion")).toBe(true);
+    expect(sfxSet.has("flash-boom")).toBe(true);
+
     // Verify compatibility with @muzska/registry evaluator
     const scorecard = evaluateScript(script, {
       runId: "eval-ds2-01",

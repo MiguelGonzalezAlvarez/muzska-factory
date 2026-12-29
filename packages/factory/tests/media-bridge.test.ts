@@ -88,6 +88,23 @@ describe("MediaEngineBridge", () => {
     expect(() => MediaPipelineManifestSchema.parse(manifest)).not.toThrow();
     expect(manifest.targetDurationSeconds).toBeGreaterThanOrEqual(720);
     expect(manifest.scenes.length).toBeGreaterThanOrEqual(35);
+    // Captions are disabled by default (opt-in only) and breathing maxPauseMs >= 550
+    expect(manifest.captions.enabled).toBe(false);
+    expect(manifest.captions.burnIn).toBe(false);
+    expect(manifest.voiceover.maxPauseMs).toBeGreaterThanOrEqual(550);
+    expect(manifest.scenes[0]?.ttsNarration).toBeDefined();
+    expect(manifest.scenes[0]?.ttsNarration).not.toContain("¡");
+
+    // Opt-in captions enabled explicitly
+    const captionedManifest = buildMediaManifest(
+      script,
+      request,
+      DEFAULT_MUZSKA_STYLE_DNA,
+      outputPath,
+      { captions: true },
+    );
+    expect(captionedManifest.captions.enabled).toBe(true);
+    expect(captionedManifest.captions.burnIn).toBe(true);
 
     mkdirSync(fakeMediaDir, { recursive: true });
 

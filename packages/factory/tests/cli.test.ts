@@ -46,6 +46,7 @@ describe("Factory CLI", () => {
       minDurationMinutes: 14,
       resolution: "4k",
       styleTag: "@challenger",
+      captions: false,
       autoApprove: true,
       dryRun: true,
       json: true,
@@ -60,6 +61,7 @@ describe("Factory CLI", () => {
       "/tmp/ref.wav",
       "--voice-ref-text",
       "Hola, buenos días.",
+      "--captions",
       "--auto",
     ]);
     expect(cloned).toEqual({
@@ -72,6 +74,7 @@ describe("Factory CLI", () => {
       voiceProvider: "f5-spanish",
       voiceRef: "/tmp/ref.wav",
       voiceRefText: "Hola, buenos días.",
+      captions: true,
       autoApprove: true,
       dryRun: false,
       json: false,

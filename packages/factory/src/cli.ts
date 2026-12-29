@@ -29,6 +29,7 @@ export interface ProduceCliCommand {
   voiceProvider?: VoiceProvider;
   voiceRef?: string;
   voiceRefText?: string;
+  captions: boolean;
   autoApprove: boolean;
   dryRun: boolean;
   json: boolean;
@@ -83,6 +84,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
     let voiceProvider: VoiceProvider | undefined;
     let voiceRef: string | undefined;
     let voiceRefText: string | undefined;
+    let captions = false;
     let autoApprove = false;
     let dryRun = false;
     let json = false;
@@ -117,6 +119,8 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
         const val = args[++i];
         if (!val) throw new Error("--voice-ref-text requires text or a file path");
         voiceRefText = val;
+      } else if (arg === "--captions") {
+        captions = true;
       } else if (arg === "--auto") {
         autoApprove = true;
       } else if (arg === "--dry-run") {
@@ -148,6 +152,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
       ...(voiceProvider ? { voiceProvider } : {}),
       ...(voiceRef ? { voiceRef } : {}),
       ...(voiceRefText ? { voiceRefText } : {}),
+      captions,
       autoApprove,
       dryRun,
       json,
@@ -239,7 +244,7 @@ export function formatHelpText(): string {
     "Muzska89 'Poniendo a Parir' AI Video Software Factory CLI",
     "",
     "Usage:",
-    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 12] [--resolution 1080p|4k] [--style @champion] [--voice-provider edge-tts|elevenlabs|gemini|local-clone|f5-spanish|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--auto] [--dry-run] [--json]',
+    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 12] [--resolution 1080p|4k] [--style @champion] [--voice-provider edge-tts|elevenlabs|gemini|local-clone|f5-spanish|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--captions] [--auto] [--dry-run] [--json]',
     "  resume <runId> [--json]",
     "  status <runId> [--json]",
     "  registry list [--json]",
@@ -277,6 +282,7 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
     const engine = new MuzskaFactoryEngine({
       workspaceRoot,
       autoApprove: parsed.autoApprove,
+      captions: parsed.captions,
       onEvent: parsed.json
         ? undefined
         : (event) => {

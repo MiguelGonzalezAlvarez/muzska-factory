@@ -11,6 +11,7 @@ export {
   sanitizeEncyclopedicText,
 } from "./adapters/firecrawl.ts";
 export {
+  type BuildMediaManifestOptions,
   DEFAULT_RENDER_TIMEOUT_MS,
   DEFAULT_SMOKE_TIMEOUT_MS,
   type MediaBridgeOptions,
@@ -22,6 +23,12 @@ export {
   buildMediaManifest,
   parseReportedDuration,
 } from "./adapters/media-bridge.ts";
+export {
+  addIntentionalPauses,
+  numberToSpanishWords,
+  prepareTtsNarration,
+  toSpanishPhonetic,
+} from "./agents/phonetics.ts";
 export {
   DEFAULT_MUZSKA_STYLE_DNA,
   EFFECTIVE_WPM_FACTOR,

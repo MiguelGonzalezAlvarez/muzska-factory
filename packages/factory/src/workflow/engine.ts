@@ -159,6 +159,7 @@ export interface FactoryEngineOptions {
   retryDelayMs?: number;
   approvalGates?: FactoryStage[];
   autoApprove?: boolean;
+  captions?: boolean;
   onApprovalRequired?: ApprovalHandler;
   onEvent?: (event: TelemetryEvent) => void;
   researchAdapter?: FirecrawlResearchAdapter;
@@ -256,6 +257,7 @@ export class MuzskaFactoryEngine {
   private readonly retryDelayMs: number;
   private readonly approvalGates: Set<FactoryStage>;
   private readonly autoApprove: boolean;
+  private readonly captions: boolean;
   private readonly onApprovalRequired?: ApprovalHandler;
   private readonly onEvent?: (event: TelemetryEvent) => void;
 
@@ -281,6 +283,7 @@ export class MuzskaFactoryEngine {
     this.retryDelayMs = options.retryDelayMs ?? 25;
     this.approvalGates = new Set<FactoryStage>(options.approvalGates ?? ["AssetProduction"]);
     this.autoApprove = options.autoApprove ?? false;
+    this.captions = options.captions ?? false;
     this.onApprovalRequired = options.onApprovalRequired;
     this.onEvent = options.onEvent;
 
@@ -570,6 +573,7 @@ export class MuzskaFactoryEngine {
           request,
           artifacts.styleDna,
           outputPath,
+          { captions: this.captions },
         );
         artifacts.mediaManifest = manifest;
         return persistArtifact("media-manifest.json", manifest);

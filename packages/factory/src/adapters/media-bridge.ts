@@ -11,6 +11,7 @@ import {
   type VoiceProvider,
   VoiceProviderSchema,
 } from "@muzska/contracts";
+import { prepareTtsNarration } from "../agents/phonetics.ts";
 
 export const DEFAULT_RENDER_TIMEOUT_MS = 900_000;
 export const DEFAULT_SMOKE_TIMEOUT_MS = 120_000;
@@ -83,11 +84,16 @@ function resolveVoiceRefText(rawValue?: string): string | undefined {
   return candidate;
 }
 
+export interface BuildMediaManifestOptions {
+  captions?: boolean;
+}
+
 export function buildMediaManifest(
   script: ScriptDocument,
   request: VideoJobRequest,
   style: MuzskaStyleDNA,
   outputPath: string,
+  options: BuildMediaManifestOptions = {},
 ): MediaPipelineManifest {
   const targetDurationSeconds = Math.max(
     request.minDurationMinutes * 60,
@@ -99,6 +105,7 @@ export function buildMediaManifest(
       sceneId: scene.sceneId,
       actNumber: scene.actNumber,
       narration: scene.narration,
+      ttsNarration: scene.ttsNarration ?? prepareTtsNarration(scene.narration),
       estimatedSeconds: scene.estimatedSeconds,
       visualCue: scene.visualCue,
       bRollQuery: scene.bRollQuery,
@@ -113,6 +120,7 @@ export function buildMediaManifest(
   const voiceRef =
     request.voiceRef ?? (envVoiceRef && envVoiceRef.length > 0 ? envVoiceRef : undefined);
   const referenceText = resolveVoiceRefText(request.voiceRefText);
+  const captionsEnabled = Boolean(options.captions);
 
   return MediaPipelineManifestSchema.parse({
     jobId: script.jobId,
@@ -130,13 +138,13 @@ export function buildMediaManifest(
       language: style.language,
       targetWpm: style.pacing.targetWpm,
       removePauses: true,
-      maxPauseMs: style.pacing.maxPauseMs,
+      maxPauseMs: Math.max(style.pacing.maxPauseMs, 550),
     },
     captions: {
-      enabled: true,
-      engine: request.dryRun ? "fallback" : "whisperx",
+      enabled: captionsEnabled,
+      engine: captionsEnabled ? (request.dryRun ? "fallback" : "whisperx") : "fallback",
       format: "ass",
-      burnIn: true,
+      burnIn: captionsEnabled,
     },
     audio: {
       duckingDb: style.audioCues.duckingDb,
