@@ -19,10 +19,10 @@ from typing import Any
 
 from media_engine.captions import CaptionGenerator
 from media_engine.ingestor import MediaIngestor
-from media_engine.models import MediaPipelineManifest
+from media_engine.models import MediaPipelineManifest, VoiceoverConfig
 from media_engine.renderer import VideoRenderer
 from media_engine.transcriber import ReferenceTranscriber
-from media_engine.tts import F5SpanishTTS, LocalVoiceCloneTTS
+from media_engine.tts import F5SpanishTTS, LocalVoiceCloneTTS, VoiceoverSynthesizer
 
 
 def collect_tool_status() -> dict[str, dict[str, Any]]:
@@ -31,7 +31,13 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
     f5_ref = f5_spanish.resolve_reference_wav()
     local_clone = LocalVoiceCloneTTS()
     local_refs = local_clone.resolve_reference_wavs()
+    resolved_auto = VoiceoverSynthesizer().resolve_auto_provider(VoiceoverConfig(provider="auto"))
     return {
+        "auto-voice": {
+            "available": True,
+            "resolvedProvider": resolved_auto,
+            "role": f'Default "auto" voiceover resolves to "{resolved_auto}" on this machine',
+        },
         "ffmpeg": {
             "available": shutil.which("ffmpeg") is not None,
             "path": shutil.which("ffmpeg"),

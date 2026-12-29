@@ -544,7 +544,7 @@ payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 ref_wav = payload["ref_wav"]
 ref_text = payload["ref_text"]
 speed = float(payload.get("speed", 0.90))
-nfe_step = int(payload.get("nfe_step", 28))
+nfe_step = int(payload.get("nfe_step", 16))
 cfg_strength = float(payload.get("cfg_strength", 2.0))
 pause_seconds = float(payload.get("pause_seconds", 0.45))
 items = payload["items"]
@@ -623,7 +623,7 @@ class F5SpanishTTS:
         ref_wav: str | None = None,
         ref_text: str | None = None,
         speed: float = 0.90,
-        nfe_step: int = 28,
+        nfe_step: int = 16,
         cfg_strength: float = 2.0,
         pause_seconds: float = 0.45,
     ) -> None:
@@ -797,7 +797,12 @@ class VoiceoverSynthesizer:
         self.edge_backend = EdgeTTSBackend()
         self.elevenlabs_backend = ElevenLabsTTSBackend()
 
-    def _effective_provider(self, config: VoiceoverConfig) -> str:
+    def resolve_auto_provider(self, config: VoiceoverConfig) -> str:
+        """Resolve `"auto"` to the highest-priority available backend on this machine.
+
+        Priority: `MUZSKA_VOICE_PROVIDER` env -> `f5-spanish` -> `local-clone`
+        -> `elevenlabs` -> `edge-tts` -> `offline`.
+        """
         env_provider = os.environ.get("MUZSKA_VOICE_PROVIDER", "").strip().lower()
         if config.provider == "auto" and env_provider in {
             "f5-spanish",
@@ -809,7 +814,20 @@ class VoiceoverSynthesizer:
             "fallback",
         }:
             return env_provider
-        return config.provider
+        if config.provider != "auto":
+            return config.provider
+        if self.f5_spanish_backend.is_available(config.voice_ref, config.voice_ref_text):
+            return "f5-spanish"
+        if self.local_clone_backend.is_available(config.voice_ref):
+            return "local-clone"
+        if self.elevenlabs_backend.is_available():
+            return "elevenlabs"
+        if self.edge_backend.is_available():
+            return "edge-tts"
+        return "offline"
+
+    def _effective_provider(self, config: VoiceoverConfig) -> str:
+        return self.resolve_auto_provider(config)
 
     def synthesize(
         self,
@@ -827,7 +845,18 @@ class VoiceoverSynthesizer:
             )
 
         candidates: list[TTSBackend] = []
-        if provider == "f5-spanish" and self.f5_spanish_backend.is_available(
+        if config.provider == "auto" and not os.environ.get("MUZSKA_VOICE_PROVIDER", "").strip():
+            # Full graceful cascade when provider is "auto":
+            # f5-spanish -> local-clone -> elevenlabs -> edge-tts -> offline
+            if self.f5_spanish_backend.is_available(config.voice_ref, config.voice_ref_text):
+                candidates.append(self.f5_spanish_backend)
+            if self.local_clone_backend.is_available(config.voice_ref):
+                candidates.append(self.local_clone_backend)
+            if self.elevenlabs_backend.is_available():
+                candidates.append(self.elevenlabs_backend)
+            if self.edge_backend.is_available():
+                candidates.append(self.edge_backend)
+        elif provider == "f5-spanish" and self.f5_spanish_backend.is_available(
             config.voice_ref, config.voice_ref_text
         ):
             candidates.append(self.f5_spanish_backend)
@@ -839,11 +868,6 @@ class VoiceoverSynthesizer:
             candidates.append(self.elevenlabs_backend)
         elif provider == "edge-tts" and self.edge_backend.is_available():
             candidates.append(self.edge_backend)
-        elif provider == "auto":
-            if self.elevenlabs_backend.is_available():
-                candidates.append(self.elevenlabs_backend)
-            if self.edge_backend.is_available():
-                candidates.append(self.edge_backend)
 
         for backend in candidates:
             try:

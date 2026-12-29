@@ -76,7 +76,7 @@ def test_f5_spanish_synthesize_batch_mocked(tmp_path: Path) -> None:
             assert job["ref_wav"] == str(ref_wav)
             assert job["ref_text"] == "Hola, buenos días."
             assert job["speed"] == 0.90
-            assert job["nfe_step"] == 28
+            assert job["nfe_step"] == 16
             for item in job["items"]:
                 assert all("¡" not in c and "¿" not in c for c in item["chunks"])
                 OfflineFFmpegTTS().synthesize(
