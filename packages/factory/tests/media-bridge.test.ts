@@ -89,16 +89,16 @@ describe("MediaEngineBridge", () => {
     expect(() => MediaPipelineManifestSchema.parse(manifest)).not.toThrow();
     expect(manifest.targetDurationSeconds).toBeGreaterThanOrEqual(720);
     expect(manifest.scenes.length).toBeGreaterThanOrEqual(35);
-    // Captions are disabled by default (opt-in only) and breathing maxPauseMs >= 550
+    // Captions are disabled by default (opt-in only) and comedic dead-air maxPauseMs === 2500
     expect(manifest.captions.enabled).toBe(false);
     expect(manifest.captions.burnIn).toBe(false);
-    expect(manifest.voiceover.maxPauseMs).toBeGreaterThanOrEqual(550);
+    expect(manifest.voiceover.maxPauseMs).toBe(2500);
     expect(manifest.scenes[0]?.ttsNarration).toBeDefined();
     expect(manifest.scenes[0]?.ttsNarration).not.toContain("¡");
     expect(manifest.scenes[0]?.transitionIn).toBe("hard-cut");
-    expect(manifest.scenes[0]?.visualEffect).toBe("bw-zoom");
-    expect(manifest.scenes[1]?.transitionIn).toBe("flash-white");
-    expect(manifest.scenes[1]?.visualEffect).toBe("explosion");
+    expect(manifest.scenes[0]?.musicMood).toBe("piano-melancholic");
+    expect(manifest.scenes[1]?.hyperFrameOverlay.type).toBe("punchline-card");
+    expect(manifest.scenes[1]?.musicMood).toBe("synth-funk");
 
     // Opt-in captions enabled explicitly
     const captionedManifest = buildMediaManifest(
@@ -413,16 +413,19 @@ describe("MediaEngineBridge", () => {
     expect(manifest.targetDurationSeconds).toBeLessThanOrEqual(150);
 
     const acts = new Set(manifest.scenes.map((s) => s.actNumber));
-    const effects = new Set(manifest.scenes.map((s) => s.visualEffect));
+    const overlays = new Set(manifest.scenes.map((s) => s.hyperFrameOverlay.type));
+    const moods = new Set(manifest.scenes.map((s) => s.musicMood).filter(Boolean));
     const transitions = new Set(manifest.scenes.map((s) => s.transitionIn));
     expect(acts.has(1)).toBe(true);
     expect(acts.has(2)).toBe(true);
     expect(acts.has(4)).toBe(true);
     expect(acts.has(6)).toBe(true);
-    expect(effects.has("bw-zoom")).toBe(true);
-    expect(effects.has("explosion")).toBe(true);
-    expect(effects.has("rage-red")).toBe(true);
-    expect(transitions.has("smpte-cut")).toBe(true);
+    expect(overlays.has("none")).toBe(true);
+    expect(overlays.has("punchline-card")).toBe(true);
+    expect(overlays.has("receipt-card")).toBe(true);
+    expect(overlays.has("vision-sidebar")).toBe(true);
+    expect(overlays.has("chapter-banner")).toBe(true);
+    expect(moods.size).toBeGreaterThanOrEqual(5);
     expect(transitions.has("static-glitch")).toBe(true);
   });
 });

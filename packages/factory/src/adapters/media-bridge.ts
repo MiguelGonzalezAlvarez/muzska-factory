@@ -179,8 +179,9 @@ export function resolveAutoVoiceConfig(options: ResolveAutoVoiceOptions): Resolv
 
 /**
  * Selects a balanced multi-act showcase subset of scenes totaling ~previewMinutes * 60s,
- * prioritizing Acts 1, 2, 4, 6 and ensuring core v4 VFX & transitions
- * (`bw-zoom`, `explosion`, `smpte-cut`, `static-glitch`, `rage-red`) are represented.
+ * showcasing empirical n=20 Muzska89 grammar: clean raw gameplay (`none`), `punchline-card`,
+ * `receipt-card`, `vision-sidebar`, numbered chapter banner, rapid `musicMood` switches,
+ * and the rare 1x `static-glitch` section divider.
  */
 export function selectPreviewScenes(
   scenes: MediaManifestScene[],
@@ -200,15 +201,16 @@ export function selectPreviewScenes(
     }
   };
 
-  // Core v4 showcase anchors across Acts 1, 2, 4, 6
-  pickFirst((s) => s.actNumber === 1 && s.visualEffect === "bw-zoom");
-  pickFirst((s) => s.actNumber === 1 && s.visualEffect === "explosion");
-  pickFirst((s) => s.actNumber === 2 && s.transitionIn === "static-glitch");
-  pickFirst((s) => s.transitionIn === "smpte-cut");
-  pickFirst((s) => s.actNumber === 4 && s.visualEffect === "rage-red");
-  pickFirst((s) => s.actNumber === 6 && s.hyperFrameOverlay.type === "scorecard");
+  // Empirical n=20 Muzska89 showcase anchors across Acts 1-6
+  pickFirst((s) => s.actNumber === 1 && s.hyperFrameOverlay.type === "none");
+  pickFirst((s) => s.actNumber === 1 && s.hyperFrameOverlay.type === "punchline-card");
+  pickFirst((s) => s.actNumber === 2 && s.hyperFrameOverlay.type === "chapter-banner");
+  pickFirst((s) => s.hyperFrameOverlay.type === "receipt-card");
+  pickFirst((s) => s.hyperFrameOverlay.type === "vision-sidebar");
+  pickFirst((s) => s.transitionIn === "static-glitch");
+  pickFirst((s) => s.sfxCue === "censor-beep");
+  pickFirst((s) => s.actNumber === 6 && s.hyperFrameOverlay.type === "punchline-card");
 
-  // Fallback anchors if custom LLM script omitted some optional VFX tags
   if (selectedIndices.size === 0) {
     selectedIndices.add(0);
     if (scenes.length > 1) selectedIndices.add(1);
@@ -218,8 +220,28 @@ export function selectPreviewScenes(
   const currentDuration = () =>
     Array.from(selectedIndices).reduce((sum, idx) => sum + (scenes[idx]?.estimatedSeconds ?? 0), 0);
 
-  // Fill remaining budget evenly across Acts 2, 3, 4, 5, 6 in chronological order
-  const preferredActs = [1, 2, 4, 6, 5, 3];
+  // Fill remaining budget while preferring distinct musicMoods
+  const seenMoods = new Set<string>(
+    Array.from(selectedIndices)
+      .map((i) => scenes[i]?.musicMood)
+      .filter((m): m is string => Boolean(m)),
+  );
+  const preferredActs = [2, 3, 5, 4, 6, 1];
+  for (const actNum of preferredActs) {
+    if (currentDuration() >= targetSeconds * 0.92) break;
+    for (let i = 0; i < scenes.length; i += 1) {
+      if (selectedIndices.has(i)) continue;
+      const scene = scenes[i];
+      if (!scene || scene.actNumber !== actNum) continue;
+      if (currentDuration() + scene.estimatedSeconds > targetSeconds * 1.15) continue;
+      if (scene.musicMood && !seenMoods.has(scene.musicMood)) {
+        seenMoods.add(scene.musicMood);
+        selectedIndices.add(i);
+        if (currentDuration() >= targetSeconds * 0.92) break;
+      }
+    }
+  }
+
   for (const actNum of preferredActs) {
     if (currentDuration() >= targetSeconds * 0.92) break;
     for (let i = 0; i < scenes.length; i += 1) {
@@ -261,6 +283,7 @@ export function buildMediaManifest(
       visualCue: scene.visualCue,
       bRollQuery: scene.bRollQuery,
       sfxCue: scene.sfxCue,
+      ...(scene.musicMood ? { musicMood: scene.musicMood } : {}),
       ...(scene.transitionIn ? { transitionIn: scene.transitionIn } : {}),
       ...(scene.visualEffect ? { visualEffect: scene.visualEffect } : {}),
       hyperFrameOverlay: scene.hyperFrameOverlay,
@@ -306,7 +329,7 @@ export function buildMediaManifest(
       language: style.language,
       targetWpm: style.pacing.targetWpm,
       removePauses: true,
-      maxPauseMs: Math.max(style.pacing.maxPauseMs, 550),
+      maxPauseMs: Math.max(style.pacing.maxPauseMs, 2500),
     },
     captions: {
       enabled: captionsEnabled,

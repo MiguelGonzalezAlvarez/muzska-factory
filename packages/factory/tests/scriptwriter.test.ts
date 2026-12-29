@@ -64,17 +64,9 @@ describe("MuzskaScriptwriter", () => {
     const act5Narration = script.acts[4]?.scenes.map((s) => s.narration).join(" ") ?? "";
     expect(act5Narration).toContain(dossier.redeemingQualities[0] ?? "banda sonora");
 
-    // Non-numeric absurd troll score (not plain "3.5 / 10")
+    // Non-numeric ironic lore tier verdict (zero forced graphic scorecards)
     expect(/^\d+(?:[.,]\d+)?\s*\/\s*10$/.test(script.trollScore.score.trim())).toBe(false);
-
-    // Every scorecard overlay has explicit score and badge
-    const scorecards = allScenes.filter((s) => s.hyperFrameOverlay.type === "scorecard");
-    expect(scorecards.length).toBeGreaterThanOrEqual(2);
-    for (const sc of scorecards) {
-      expect(sc.hyperFrameOverlay.score).toBeDefined();
-      expect(sc.hyperFrameOverlay.score?.length).toBeGreaterThan(2);
-      expect(sc.hyperFrameOverlay.badge).toBeDefined();
-    }
+    expect(allScenes.some((s) => s.hyperFrameOverlay.type === "scorecard")).toBe(false);
 
     // Phonetic ttsNarration is populated on every scene while display narration keeps proper orthography
     for (const scene of allScenes) {
@@ -83,24 +75,38 @@ describe("MuzskaScriptwriter", () => {
       expect(scene.ttsNarration).not.toContain("¿");
     }
 
-    // High-impact scenes use explosive Muzska89 SFX cues ("explosion", "flash-boom", "smpte-beep")
+    // Empirical n=20 Muzska89 Master Bible invariants (Director v6)
+    expect(fullNarration).not.toContain("muy buenas, rusos");
+    expect(allScenes.some((s) => s.transitionIn === "smpte-cut")).toBe(false);
+    expect(allScenes.some((s) => s.visualEffect === "rage-red")).toBe(false);
+    expect(allScenes.some((s) => s.visualEffect === "explosion")).toBe(false);
+
+    // Clean hard-cut dominance (>= 75%) and at most 1 rare static-glitch divider
+    const hardCuts = allScenes.filter((s) => s.transitionIn === "hard-cut").length;
+    const staticGlitches = allScenes.filter((s) => s.transitionIn === "static-glitch").length;
+    expect(hardCuts / allScenes.length).toBeGreaterThanOrEqual(0.75);
+    expect(staticGlitches).toBeLessThanOrEqual(1);
+
+    // Authentic visual grammar: receipt-card, punchline-card, vision-sidebar, chapter-banner, none (clean gameplay)
+    const overlayTypes = new Set(allScenes.map((s) => s.hyperFrameOverlay.type));
+    expect(overlayTypes.has("receipt-card")).toBe(true);
+    expect(overlayTypes.has("punchline-card")).toBe(true);
+    expect(overlayTypes.has("vision-sidebar")).toBe(true);
+    expect(overlayTypes.has("chapter-banner")).toBe(true);
+    expect(overlayTypes.has("none")).toBe(true);
+
+    // Rapid genre-switching musicMoods (>= 5 distinct moods, including salsa-ironic, piano-melancholic, dead-air)
+    const moods = new Set(allScenes.map((s) => s.musicMood).filter(Boolean));
+    expect(moods.size).toBeGreaterThanOrEqual(6);
+    expect(moods.has("salsa-ironic")).toBe(true);
+    expect(moods.has("piano-melancholic")).toBe(true);
+    expect(moods.has("dead-air")).toBe(true);
+
+    // Audio-only censor-beep on profanity peak
     const sfxSet = new Set(allScenes.map((s) => s.sfxCue));
-    expect(sfxSet.has("explosion")).toBe(true);
-    expect(sfxSet.has("flash-boom")).toBe(true);
-    expect(sfxSet.has("smpte-beep")).toBe(true);
+    expect(sfxSet.has("censor-beep")).toBe(true);
 
-    // v4 Muzska89 VFX & Transitions: transitionIn and visualEffect populated with full palette
-    const transitions = new Set(allScenes.map((s) => s.transitionIn));
-    const effects = new Set(allScenes.map((s) => s.visualEffect));
-    expect(transitions.has("smpte-cut")).toBe(true);
-    expect(transitions.has("static-glitch")).toBe(true);
-    expect(transitions.has("flash-white")).toBe(true);
-    expect(transitions.has("whip-pan")).toBe(true);
-    expect(effects.has("explosion")).toBe(true);
-    expect(effects.has("rage-red")).toBe(true);
-    expect(effects.has("bw-zoom")).toBe(true);
-
-    // v4 Authenticity: includes deadpan mock-dialogues (—) and kills polite essay syllabus phrases
+    // Authentic deadpan mock-dialogues (—) and zero polite essay syllabus phrases
     expect(allScenes.some((s) => s.narration.includes("—"))).toBe(true);
     expect(fullNarration).not.toContain("domingo tranquilo");
     expect(fullNarration).not.toContain("paso por paso");
@@ -125,7 +131,8 @@ describe("MuzskaScriptwriter", () => {
     expect(prompt).toContain(DEFAULT_MUZSKA_STYLE_DNA.voice.toneRules[0] ?? "");
     expect(prompt).toContain(DEFAULT_MUZSKA_STYLE_DNA.comedicStructures[0]?.name ?? "");
     expect(prompt).toContain("redeemingQualities");
-    expect(prompt).toContain("scorecard");
+    expect(prompt).toContain("punchline-card");
+    expect(prompt).toContain("receipt-card");
   });
 
   test("falls back cleanly to deterministic script if LLM provider returns invalid or too-short script", async () => {
@@ -192,9 +199,7 @@ describe("MuzskaScriptwriter", () => {
     for (const leak of forbiddenGameLeaks) {
       expect(seriesText).not.toContain(leak);
     }
-    expect(seriesScript.acts[0]?.scenes[1]?.hyperFrameOverlay.subtext).toBe(
-      "Autopsia televisiva sin anestesia",
-    );
+    expect(seriesScript.acts[0]?.scenes[1]?.hyperFrameOverlay.type).toBe("punchline-card");
     const seriesEval = evaluateScript(seriesScript, {
       runId: "eval-series-witcher",
       modelVersion: "v1",
@@ -220,9 +225,7 @@ describe("MuzskaScriptwriter", () => {
     for (const leak of forbiddenGameLeaks) {
       expect(movieText).not.toContain(leak);
     }
-    expect(movieScript.acts[0]?.scenes[1]?.hyperFrameOverlay.subtext).toBe(
-      "Autopsia cinematográfica sin anestesia",
-    );
+    expect(movieScript.acts[0]?.scenes[1]?.hyperFrameOverlay.type).toBe("punchline-card");
     const movieEval = evaluateScript(movieScript, {
       runId: "eval-movie-morbius",
       modelVersion: "v1",
