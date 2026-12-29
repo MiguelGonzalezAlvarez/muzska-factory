@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from media_engine.models import HyperFrameOverlaySpec, KeyframeMotion, OverlayKind, Resolution
 
@@ -738,116 +738,163 @@ class HyperFramesGenerator:
         resolution: Resolution = Resolution.HD_1080P,
         num_frames: int = 22,
     ) -> Path:
-        """Render a multi-frame animated fireball/shockwave/smoke/debris RGBA PNG sequence.
+        """Render a soft, volumetric, glowing fireball/smoke/ember RGBA PNG sequence.
 
-        Returns the directory containing `frame_000.png` .. `frame_{N-1}.png`.
+        Uses multi-octave radial turbulence + heavy `ImageFilter.GaussianBlur` passes
+        (zero hard circle edges) with crisp flying ember streaks composited on top.
         """
         full_w, full_h = resolution.dimensions
-        # Render at half-resolution (960x540 for 1080p) for blazing speed; FFmpeg scales cleanly.
         w, h = max(640, full_w // 2), max(360, full_h // 2)
+        # Render volumetric clouds on a fast 1/3 canvas and bicubic-upscale for silky softness.
+        cw, ch = max(240, w // 3), max(135, h // 3)
         seq_dir = self.output_dir / name
         seq_dir.mkdir(parents=True, exist_ok=True)
-        cx, cy = w // 2, h // 2
-        base_r = int(min(w, h) * 0.46)
+        cx, cy = cw // 2, ch // 2
+        base_r = min(cw, ch) * 0.44
 
-        # Deterministic spark/debris vectors (angle, speed_mult, size)
-        sparks = [
+        # Precompute normalized polar coordinates + deterministic multi-octave angular turbulence.
+        grid_coords: list[tuple[int, int, float, float]] = []
+        for y in range(ch):
+            dy = y - cy
+            for x in range(cw):
+                dx = x - cx
+                dist = math.hypot(dx, dy)
+                ang = math.atan2(dy, dx)
+                # Multi-octave organic flame turbulence (no circular/flower symmetry)
+                turb = (
+                    0.18 * math.sin(3.0 * ang + 0.7)
+                    + 0.14 * math.cos(5.0 * ang - 1.3)
+                    + 0.10 * math.sin(8.0 * ang + 2.1)
+                    + 0.07 * math.cos(13.0 * ang + 0.4)
+                    + 0.05 * math.sin(19.0 * ang - 2.6)
+                )
+                grid_coords.append((x, y, dist / max(1.0, base_r), turb))
+
+        # Deterministic hot ember streaks (angle, speed, width)
+        embers = [
             (
-                (2.0 * math.pi * k) / 28.0 + ((k * 19) % 7) * 0.04,
-                0.75 + ((k * 31) % 10) * 0.12,
-                max(4, int((4 + (k % 5) * 2) * (w / 960.0))),
+                (2.0 * math.pi * k) / 36.0 + ((k * 19) % 11) * 0.035,
+                0.65 + ((k * 31) % 13) * 0.11,
+                max(2, int((2 + (k % 3)) * (w / 960.0))),
             )
-            for k in range(28)
-        ]
-        # Deterministic billowing fireball/smoke cloud lobes (angle, dist_ratio, radius_ratio)
-        lobes = [
-            (
-                (2.0 * math.pi * k) / 14.0 + ((k * 13) % 5) * 0.07,
-                0.36 + ((k * 17) % 6) * 0.09,
-                0.28 + ((k * 23) % 5) * 0.05,
-            )
-            for k in range(14)
+            for k in range(36)
         ]
 
         for f_idx in range(max(12, num_frames)):
             p = f_idx / max(1, num_frames - 1)  # 0.0 -> 1.0 lifecycle
-            img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            draw = ImageDraw.Draw(img)
+            cloud = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            px = cloud.load()
+            assert px is not None
 
-            # 1. Blinding ignition flash screen wash (frames 0..3)
-            if p < 0.22:
-                flash_a = int(210 * (1.0 - p / 0.22))
-                draw.rectangle([0, 0, w, h], fill=(255, 240, 190, flash_a))
+            # Expansion & intensity curves
+            fire_radius = 0.28 + 1.18 * (1.0 - (1.0 - min(1.0, p * 1.35)) ** 2)
+            fire_env = min(1.0, p / 0.10) * max(0.0, 1.0 - max(0.0, (p - 0.30) / 0.52))
+            smoke_radius = 0.42 + 1.45 * min(1.0, p * 1.15)
+            smoke_env = min(1.0, max(0.0, (p - 0.14) / 0.22)) * max(
+                0.0, 1.0 - max(0.0, (p - 0.52) / 0.48)
+            )
+            flash_wash = max(0.0, 1.0 - p / 0.20) * 0.72
+            core_radius = max(0.08, 0.52 * (1.0 - p * 0.72))
 
-            # 2. Expanding shockwave ring (frames 0..10)
-            if p < 0.55:
-                ring_p = p / 0.55
-                ring_r = int(base_r * (0.25 + 1.45 * ring_p))
-                ring_a = int(235 * (1.0 - ring_p))
-                ring_w = max(3, int(22 * (1.0 - ring_p) * (w / 960.0)))
-                draw.ellipse(
-                    [cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r],
-                    outline=(255, 232, 130, ring_a),
-                    width=ring_w,
-                )
+            for x, y, r_norm, turb in grid_coords:
+                # Subtle swirling noise evolution over time
+                swirl = 0.11 * math.sin(r_norm * 7.0 - p * 8.0 + turb * 9.0)
+                eff_r = max(0.0, r_norm - turb * (0.45 + 0.55 * p) - swirl)
 
-            # 3. Billowing dark smoke ring (expands & lingers from p=0.25 -> 1.0)
-            if p >= 0.20:
-                smoke_p = (p - 0.20) / 0.80
-                fade_out = 1.0 - max(0.0, (smoke_p - 0.45) / 0.55)
-                smoke_a = int(205 * min(1.0, smoke_p * 3.0) * fade_out)
-                if smoke_a > 4:
-                    for ang, dist_r, rad_r in lobes:
-                        dist = base_r * dist_r * (0.55 + 1.15 * smoke_p)
-                        rad = int(base_r * rad_r * (0.85 + 0.75 * smoke_p))
-                        lx = cx + int(dist * math.cos(ang))
-                        ly = cy + int(dist * math.sin(ang))
-                        draw.ellipse(
-                            [lx - rad, ly - rad, lx + rad, ly + rad],
-                            fill=(38, 30, 28, smoke_a),
-                        )
+                r_col = 0.0
+                g_col = 0.0
+                b_col = 0.0
+                alpha = 0.0
 
-            # 4. Jagged fiery orange/crimson/yellow fireball lobes (peaks p=0.15..0.55)
-            if p < 0.82:
-                fire_env = min(1.0, p / 0.14) * max(0.0, 1.0 - max(0.0, (p - 0.35) / 0.47))
-                if fire_env > 0.02:
-                    expand = 0.30 + 1.05 * min(1.0, p * 1.45)
-                    for idx_l, (ang, dist_r, rad_r) in enumerate(lobes):
-                        dist = base_r * dist_r * expand
-                        rad = int(base_r * rad_r * expand)
-                        lx = cx + int(dist * math.cos(ang))
-                        ly = cy + int(dist * math.sin(ang))
-                        if idx_l % 2 == 0:
-                            color = (255, 92, 12, int(235 * fire_env))
-                        else:
-                            color = (255, 178, 28, int(240 * fire_env))
-                        draw.ellipse([lx - rad, ly - rad, lx + rad, ly + rad], fill=color)
+                # 1. Soft billowing dark charcoal/umber smoke halo
+                if smoke_env > 0.01 and eff_r < smoke_radius * 1.25:
+                    s_t = max(0.0, 1.0 - eff_r / (smoke_radius * 1.25))
+                    s_a = (s_t**1.6) * smoke_env * 0.76
+                    if s_a > 0.01:
+                        r_col = 34.0
+                        g_col = 24.0
+                        b_col = 22.0
+                        alpha = s_a
 
-                    # Bright white-yellow core
-                    core_r = int(base_r * (0.55 * (1.0 - p * 0.65)))
-                    if core_r > 8:
-                        draw.ellipse(
-                            [cx - core_r, cy - core_r, cx + core_r, cy + core_r],
-                            fill=(255, 248, 200, int(245 * fire_env)),
-                        )
+                # 2. Glowing fiery red/orange/gold turbulent plasma
+                if fire_env > 0.01 and eff_r < fire_radius * 1.15:
+                    f_t = max(0.0, 1.0 - eff_r / (fire_radius * 1.15))
+                    heat = (f_t**1.45) * fire_env
+                    if heat > 0.015:
+                        # Map heat -> deep crimson -> bright orange -> golden yellow -> white-hot
+                        fr = min(255.0, 215.0 + 40.0 * heat)
+                        fg = min(255.0, 48.0 + 207.0 * (heat**0.85))
+                        fb = min(255.0, 12.0 + 185.0 * (heat**2.1))
+                        fa = min(1.0, heat * 1.35)
+                        # Alpha-blend fire over smoke
+                        inv = 1.0 - fa
+                        r_col = fr * fa + r_col * alpha * inv
+                        g_col = fg * fa + g_col * alpha * inv
+                        b_col = fb * fa + b_col * alpha * inv
+                        alpha = fa + alpha * inv
 
-            # 5. Flying hot sparks & debris streaks radiating outward
-            spark_a = int(250 * max(0.0, 1.0 - p))
-            if spark_a > 10:
-                for ang, spd, sz in sparks:
-                    d_head = base_r * (0.15 + 1.55 * p * spd)
-                    d_tail = max(0.0, d_head - base_r * 0.16 * spd)
-                    hx = cx + int(d_head * math.cos(ang))
-                    hy = cy + int(d_head * math.sin(ang))
-                    tx = cx + int(d_tail * math.cos(ang))
-                    ty = cy + int(d_tail * math.sin(ang))
-                    draw.line(
-                        [(tx, ty), (hx, hy)], fill=(255, 210, 60, spark_a), width=max(2, sz // 2)
+                # 3. White-yellow incandescent core
+                if fire_env > 0.05 and r_norm < core_radius:
+                    c_t = max(0.0, 1.0 - r_norm / core_radius)
+                    c_a = (c_t**1.8) * fire_env * 0.92
+                    inv = 1.0 - c_a
+                    r_col = 255.0 * c_a + r_col * alpha * inv
+                    g_col = 252.0 * c_a + g_col * alpha * inv
+                    b_col = 215.0 * c_a + b_col * alpha * inv
+                    alpha = c_a + alpha * inv
+
+                # 4. Initial ignition bloom wash
+                if flash_wash > 0.01:
+                    w_falloff = max(0.0, 1.0 - r_norm * 0.55) * flash_wash
+                    inv = 1.0 - w_falloff
+                    r_col = 255.0 * w_falloff + r_col * alpha * inv
+                    g_col = 236.0 * w_falloff + g_col * alpha * inv
+                    b_col = 180.0 * w_falloff + b_col * alpha * inv
+                    alpha = w_falloff + alpha * inv
+
+                if alpha > 0.005:
+                    out_a = min(255, int(alpha * 255))
+                    # Un-premultiply safely
+                    norm = max(0.05, alpha)
+                    px[x, y] = (
+                        min(255, int(r_col / norm)),
+                        min(255, int(g_col / norm)),
+                        min(255, int(b_col / norm)),
+                        out_a,
                     )
-                    draw.ellipse(
-                        [hx - sz, hy - sz, hx + sz, hy + sz],
-                        fill=(255, 250, 210, spark_a),
+
+            # Heavy Gaussian blur -> silky volumetric plasma & smoke (zero hard edges!)
+            blur_rad = 3.2 + 2.8 * p
+            cloud = cloud.filter(ImageFilter.GaussianBlur(radius=blur_rad))
+            img = cloud.resize((w, h), Image.Resampling.BICUBIC)
+
+            # Crisp glowing tapered flying ember streaks on top of volumetric cloud
+            ember_a = int(245 * max(0.0, 1.0 - p * 1.05))
+            if ember_a > 12:
+                ember_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                edraw = ImageDraw.Draw(ember_layer)
+                ecx, ecy = w // 2, h // 2
+                ebase = min(w, h) * 0.46
+                for ang, spd, width_px in embers:
+                    d_head = ebase * (0.12 + 1.50 * p * spd)
+                    d_tail = max(0.0, d_head - ebase * 0.14 * spd * (1.0 - 0.5 * p))
+                    hx = ecx + int(d_head * math.cos(ang))
+                    hy = ecy + int(d_head * math.sin(ang))
+                    tx = ecx + int(d_tail * math.cos(ang))
+                    ty = ecy + int(d_tail * math.sin(ang))
+                    edraw.line(
+                        [(tx, ty), (hx, hy)],
+                        fill=(255, 195, 55, ember_a),
+                        width=width_px,
                     )
+                    edraw.ellipse(
+                        [hx - width_px, hy - width_px, hx + width_px, hy + width_px],
+                        fill=(255, 248, 200, ember_a),
+                    )
+                # Subtle bloom glow around embers
+                ember_glow = ember_layer.filter(ImageFilter.GaussianBlur(radius=2.5))
+                img = Image.alpha_composite(img, ember_glow)
+                img = Image.alpha_composite(img, ember_layer)
 
             img.save(seq_dir / f"frame_{f_idx:03d}.png", format="PNG")
         return seq_dir

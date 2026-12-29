@@ -335,22 +335,6 @@ class VideoRenderer:
         )
 
         composited_scene = segment.clip_path
-        if scene.hyper_frame_overlay is not None and scene.hyper_frame_overlay.is_visible:
-            rendered_overlay = hyperframes.render_overlay(
-                scene.hyper_frame_overlay,
-                name=f"overlay_{idx:03d}_{scene.scene_id}",
-                resolution=manifest.resolution,
-            )
-            composited_scene = work_dir / f"scene_comp_{idx:03d}_{scene.scene_id}.mp4"
-            self._apply_overlay(
-                segment.clip_path,
-                rendered_overlay.png_path,
-                composited_scene,
-                spec=scene.hyper_frame_overlay,
-                scene_duration=total_scene_dur,
-                resolution=manifest.resolution,
-                fps=manifest.fps,
-            )
 
         # Apply mid-scene punch-in jump cut on longer scenes (> 9s) to prevent visual monotony.
         if total_scene_dur > 9.0 and visual_effect is not VisualEffect.BW_ZOOM:
@@ -373,7 +357,8 @@ class VideoRenderer:
             )
             composited_scene = zoom_scene
 
-        # Apply v4 Muzska89 visual effects (explosion, bw-zoom, rage-red, shake, glitch).
+        # Apply v4 Muzska89 visual effects (explosion, bw-zoom, rage-red, shake, glitch)
+        # BEFORE HyperFrames overlays so title cards & scorecards remain 100% crisp and legible!
         if visual_effect is not VisualEffect.NONE:
             vfx_scene = work_dir / f"scene_vfx_{idx:03d}_{scene.scene_id}.mp4"
             self._apply_visual_effect(
@@ -387,6 +372,25 @@ class VideoRenderer:
                 fps=manifest.fps,
             )
             composited_scene = vfx_scene
+
+        # Composite HyperFrames overlay ON TOP of B-roll + VFX so typography stays razor sharp.
+        if scene.hyper_frame_overlay is not None and scene.hyper_frame_overlay.is_visible:
+            rendered_overlay = hyperframes.render_overlay(
+                scene.hyper_frame_overlay,
+                name=f"overlay_{idx:03d}_{scene.scene_id}",
+                resolution=manifest.resolution,
+            )
+            overlay_scene = work_dir / f"scene_comp_{idx:03d}_{scene.scene_id}.mp4"
+            self._apply_overlay(
+                composited_scene,
+                rendered_overlay.png_path,
+                overlay_scene,
+                spec=scene.hyper_frame_overlay,
+                scene_duration=total_scene_dur,
+                resolution=manifest.resolution,
+                fps=manifest.fps,
+            )
+            composited_scene = overlay_scene
 
         return _RenderedScene(
             index=idx,
