@@ -18,10 +18,14 @@ export {
   MediaEngineBridge,
   type MediaRenderResult,
   RenderTimeoutError,
+  type ResolveAutoVoiceOptions,
+  type ResolvedVoiceConfig,
   type SubprocessResult,
   type SubprocessRunner,
   buildMediaManifest,
   parseReportedDuration,
+  resolveAutoVoiceConfig,
+  selectPreviewScenes,
 } from "./adapters/media-bridge.ts";
 export {
   addIntentionalPauses,
@@ -30,6 +34,7 @@ export {
   toSpanishPhonetic,
 } from "./agents/phonetics.ts";
 export {
+  DEFAULT_MIN_DURATION_MINUTES,
   DEFAULT_MUZSKA_STYLE_DNA,
   EFFECTIVE_WPM_FACTOR,
   MIN_CALIBRATED_WORD_COUNT,

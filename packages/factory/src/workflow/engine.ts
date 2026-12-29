@@ -604,10 +604,14 @@ export class MuzskaFactoryEngine {
           request.minDurationMinutes * 60,
           MIN_PRODUCTION_DURATION_SECONDS,
         );
+        const renderMinSeconds =
+          typeof request.previewMinutes === "number" && request.previewMinutes > 0
+            ? Math.max(10, Math.round(request.previewMinutes * 60 * 0.5))
+            : minSeconds;
         const scriptCompliant = isProductionDurationCompliant(artifacts.script, minSeconds);
         const renderCompliant = artifacts.renderResult.smokeMode
           ? artifacts.renderResult.durationSeconds >= 1
-          : artifacts.renderResult.durationSeconds >= minSeconds;
+          : artifacts.renderResult.durationSeconds >= renderMinSeconds;
 
         const checks = [
           {

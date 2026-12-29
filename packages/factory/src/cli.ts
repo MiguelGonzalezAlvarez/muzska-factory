@@ -24,6 +24,7 @@ export interface ProduceCliCommand {
   title: string;
   mediaType: MediaType;
   minDurationMinutes: number;
+  previewMinutes?: number;
   resolution: Resolution;
   styleTag: string;
   voiceProvider?: VoiceProvider;
@@ -78,14 +79,15 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
   if (subcommand === "produce") {
     let title = "";
     let mediaType: MediaType = "videogame";
-    let minDurationMinutes = 12;
+    let minDurationMinutes = 13;
+    let previewMinutes: number | undefined;
     let resolution: Resolution = "1080p";
     let styleTag = "@champion";
     let voiceProvider: VoiceProvider | undefined;
     let voiceRef: string | undefined;
     let voiceRefText: string | undefined;
     let captions = false;
-    let autoApprove = false;
+    let autoApprove = true;
     let dryRun = false;
     let json = false;
 
@@ -101,6 +103,12 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
           throw new Error("--min-minutes must be a positive number");
         }
         minDurationMinutes = val;
+      } else if (arg === "--preview-minutes") {
+        const val = Number(args[++i]);
+        if (!Number.isFinite(val) || val <= 0 || val > 60) {
+          throw new Error("--preview-minutes must be between 0 and 60");
+        }
+        previewMinutes = val;
       } else if (arg === "--resolution") {
         const val = args[++i];
         resolution = ResolutionSchema.parse(val);
@@ -123,6 +131,8 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
         captions = true;
       } else if (arg === "--auto") {
         autoApprove = true;
+      } else if (arg === "--interactive") {
+        autoApprove = false;
       } else if (arg === "--dry-run") {
         dryRun = true;
       } else if (arg === "--json") {
@@ -147,6 +157,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
       title: title.trim(),
       mediaType,
       minDurationMinutes,
+      ...(previewMinutes !== undefined ? { previewMinutes } : {}),
       resolution,
       styleTag,
       ...(voiceProvider ? { voiceProvider } : {}),
@@ -244,7 +255,7 @@ export function formatHelpText(): string {
     "Muzska89 'Poniendo a Parir' AI Video Software Factory CLI",
     "",
     "Usage:",
-    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 12] [--resolution 1080p|4k] [--style @champion] [--voice-provider edge-tts|elevenlabs|gemini|local-clone|f5-spanish|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--captions] [--auto] [--dry-run] [--json]',
+    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 13] [--preview-minutes <N>] [--resolution 1080p|4k] [--style @champion] [--voice-provider auto|f5-spanish|local-clone|edge-tts|elevenlabs|gemini|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--captions] [--interactive] [--dry-run] [--json]',
     "  resume <runId> [--json]",
     "  status <runId> [--json]",
     "  registry list [--json]",
@@ -300,6 +311,7 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
       title: parsed.title,
       mediaType: parsed.mediaType,
       minDurationMinutes: parsed.minDurationMinutes,
+      previewMinutes: parsed.previewMinutes,
       resolution: parsed.resolution,
       styleTag: parsed.styleTag,
       voiceProvider: parsed.voiceProvider,

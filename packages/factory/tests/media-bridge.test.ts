@@ -10,6 +10,7 @@ import {
   type SubprocessRunner,
   buildMediaManifest,
   parseReportedDuration,
+  resolveAutoVoiceConfig,
 } from "../src/adapters/media-bridge.ts";
 import { DEFAULT_MUZSKA_STYLE_DNA, generateScript } from "../src/agents/scriptwriter.ts";
 
@@ -118,7 +119,7 @@ describe("MediaEngineBridge", () => {
       writeFileSync(outputPath, "fake-mp4-bytes", "utf8");
       return {
         exitCode: 0,
-        stdout: JSON.stringify({ output_path: outputPath, duration_seconds: 760.5 }, null, 2),
+        stdout: JSON.stringify({ output_path: outputPath, duration_seconds: 795.5 }, null, 2),
         stderr: "",
       };
     };
@@ -130,7 +131,7 @@ describe("MediaEngineBridge", () => {
 
     const result = await bridge.render(manifest, manifestPath);
     expect(result.success).toBe(true);
-    expect(result.durationSeconds).toBe(760.5);
+    expect(result.durationSeconds).toBe(795.5);
     expect(existsSync(manifestPath)).toBe(true);
     expect(capturedCmd).toEqual([
       "uv",
@@ -326,5 +327,102 @@ describe("MediaEngineBridge", () => {
         process.env.MUZSKA_VOICE_REF_TEXT = prevRefText;
       }
     }
+  });
+
+  test("resolves 'auto' voice provider in priority order: f5-spanish -> local-clone -> edge-tts (and offline in dryRun)", () => {
+    const fakeHome = createTempDir("muzska-auto-voice-");
+    const emptyEnv: Record<string, string | undefined> = {};
+
+    // 1. dryRun uses offline for fast smoke tests
+    const dryRes = resolveAutoVoiceConfig({
+      homeDir: fakeHome,
+      env: emptyEnv,
+      dryRun: true,
+      defaultVoice: "es-ES-AlvaroNeural",
+    });
+    expect(dryRes.provider).toBe("offline");
+
+    // 2. Fresh machine without local voice envs falls back to edge-tts
+    const freshRes = resolveAutoVoiceConfig({
+      homeDir: fakeHome,
+      env: emptyEnv,
+      dryRun: false,
+      defaultVoice: "es-ES-AlvaroNeural",
+    });
+    expect(freshRes.provider).toBe("edge-tts");
+    expect(freshRes.voice).toBe("es-ES-AlvaroNeural");
+
+    // 3. Machine with XTTS voice-env + ref_es_clean_20s.wav resolves to local-clone
+    const voiceDir = join(fakeHome, ".local/share/muzska-factory/voices/user");
+    const xttsBin = join(fakeHome, ".local/share/muzska-factory/voice-env/bin");
+    mkdirSync(voiceDir, { recursive: true });
+    mkdirSync(xttsBin, { recursive: true });
+    const xttsPython = join(xttsBin, "python");
+    const xttsRef = join(voiceDir, "ref_es_clean_20s.wav");
+    writeFileSync(xttsPython, "#!/bin/sh\n", "utf8");
+    writeFileSync(xttsRef, "wav", "utf8");
+
+    const xttsRes = resolveAutoVoiceConfig({
+      homeDir: fakeHome,
+      env: emptyEnv,
+      dryRun: false,
+      defaultVoice: "es-ES-AlvaroNeural",
+    });
+    expect(xttsRes.provider).toBe("local-clone");
+    expect(xttsRes.referenceAudioPath).toBe(xttsRef);
+
+    // 4. Machine with F5-Spanish env + ref_es_f5_best.wav + .txt resolves to f5-spanish first
+    const f5Bin = join(fakeHome, ".local/share/muzska-factory/f5-env/bin");
+    mkdirSync(f5Bin, { recursive: true });
+    const f5Python = join(f5Bin, "python");
+    const f5Ref = join(voiceDir, "ref_es_f5_best.wav");
+    const f5Txt = join(voiceDir, "ref_es_f5_best.txt");
+    writeFileSync(f5Python, "#!/bin/sh\n", "utf8");
+    writeFileSync(f5Ref, "wav", "utf8");
+    writeFileSync(f5Txt, "Hola, buenos días.\n", "utf8");
+
+    const f5Res = resolveAutoVoiceConfig({
+      homeDir: fakeHome,
+      env: emptyEnv,
+      dryRun: false,
+      defaultVoice: "es-ES-AlvaroNeural",
+    });
+    expect(f5Res.provider).toBe("f5-spanish");
+    expect(f5Res.referenceAudioPath).toBe(f5Ref);
+    expect(f5Res.referenceText).toBe("Hola, buenos días.");
+  });
+
+  test("slices a balanced multi-act ~2-min VFX showcase when previewMinutes is set", async () => {
+    const dossier = buildOfflineResearchDossier("Monster Hunter World", "videogame");
+    const script = await generateScript(dossier, DEFAULT_MUZSKA_STYLE_DNA, {
+      jobId: "preview-2min-job",
+      forceDeterministic: true,
+    });
+    expect(script.totalEstimatedSeconds).toBeGreaterThanOrEqual(780);
+
+    const req = VideoJobRequestSchema.parse({
+      title: "Monster Hunter World",
+      mediaType: "videogame",
+      previewMinutes: 2,
+      dryRun: true,
+    });
+    const manifest = buildMediaManifest(script, req, DEFAULT_MUZSKA_STYLE_DNA, "/tmp/prev.mp4");
+    expect(manifest.scenes.length).toBeGreaterThanOrEqual(6);
+    expect(manifest.scenes.length).toBeLessThan(16);
+    expect(manifest.targetDurationSeconds).toBeGreaterThanOrEqual(90);
+    expect(manifest.targetDurationSeconds).toBeLessThanOrEqual(150);
+
+    const acts = new Set(manifest.scenes.map((s) => s.actNumber));
+    const effects = new Set(manifest.scenes.map((s) => s.visualEffect));
+    const transitions = new Set(manifest.scenes.map((s) => s.transitionIn));
+    expect(acts.has(1)).toBe(true);
+    expect(acts.has(2)).toBe(true);
+    expect(acts.has(4)).toBe(true);
+    expect(acts.has(6)).toBe(true);
+    expect(effects.has("bw-zoom")).toBe(true);
+    expect(effects.has("explosion")).toBe(true);
+    expect(effects.has("rage-red")).toBe(true);
+    expect(transitions.has("smpte-cut")).toBe(true);
+    expect(transitions.has("static-glitch")).toBe(true);
   });
 });

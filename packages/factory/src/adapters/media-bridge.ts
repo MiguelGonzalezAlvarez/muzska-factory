@@ -1,8 +1,10 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import {
   MIN_PRODUCTION_DURATION_SECONDS,
+  type MediaManifestScene,
   type MediaPipelineManifest,
   MediaPipelineManifestSchema,
   type MuzskaStyleDNA,
@@ -63,15 +65,20 @@ function parseEnvTimeoutMs(): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-function parseEnvVoiceProvider(): VoiceProvider | undefined {
-  const raw = process.env.MUZSKA_VOICE_PROVIDER?.trim();
+function parseEnvVoiceProvider(
+  env: Record<string, string | undefined> = process.env,
+): VoiceProvider | undefined {
+  const raw = env.MUZSKA_VOICE_PROVIDER?.trim();
   if (!raw) return undefined;
   const parsed = VoiceProviderSchema.safeParse(raw);
   return parsed.success ? parsed.data : undefined;
 }
 
-function resolveVoiceRefText(rawValue?: string): string | undefined {
-  const candidate = rawValue?.trim() || process.env.MUZSKA_VOICE_REF_TEXT?.trim();
+function resolveVoiceRefText(
+  rawValue?: string,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const candidate = rawValue?.trim() || env.MUZSKA_VOICE_REF_TEXT?.trim();
   if (!candidate) return undefined;
   try {
     if (existsSync(candidate) && statSync(candidate).isFile()) {
@@ -84,8 +91,157 @@ function resolveVoiceRefText(rawValue?: string): string | undefined {
   return candidate;
 }
 
+export interface ResolveAutoVoiceOptions {
+  homeDir?: string;
+  env?: Record<string, string | undefined>;
+  dryRun?: boolean;
+  requestedProvider?: VoiceProvider;
+  requestedRef?: string;
+  requestedRefText?: string;
+  defaultVoice: string;
+}
+
+export interface ResolvedVoiceConfig {
+  provider: VoiceProvider;
+  voice: string;
+  referenceAudioPath?: string;
+  referenceText?: string;
+}
+
+/**
+ * Resolves the effective TTS provider & reference assets.
+ * - In `--dry-run` (when no explicit provider requested), uses `"offline"` for fast smoke tests.
+ * - When `"auto"` (default): checks local F5-Spanish -> local XTTS (`local-clone`) -> `"edge-tts"`.
+ */
+export function resolveAutoVoiceConfig(options: ResolveAutoVoiceOptions): ResolvedVoiceConfig {
+  const env = options.env ?? process.env;
+  const home = options.homeDir ?? homedir();
+  const envVoiceRef = env.MUZSKA_VOICE_REF_WAV?.trim();
+  const explicitRef =
+    options.requestedRef?.trim() ||
+    (envVoiceRef && envVoiceRef.length > 0 ? envVoiceRef : undefined);
+  const explicitRefText = resolveVoiceRefText(options.requestedRefText, env);
+
+  const envProvider = parseEnvVoiceProvider(env);
+  if (options.dryRun && !options.requestedProvider && !envProvider) {
+    return {
+      provider: "offline",
+      voice: explicitRef ?? options.defaultVoice,
+      ...(explicitRef ? { referenceAudioPath: explicitRef } : {}),
+      ...(explicitRefText ? { referenceText: explicitRefText } : {}),
+    };
+  }
+
+  const chosenProvider: VoiceProvider = options.requestedProvider ?? envProvider ?? "auto";
+
+  if (chosenProvider === "auto") {
+    const localShare = join(home, ".local", "share", "muzska-factory");
+    const f5Python = env.MUZSKA_F5_PYTHON?.trim() || join(localShare, "f5-env", "bin", "python");
+    const f5RefWav = explicitRef ?? join(localShare, "voices", "user", "ref_es_f5_best.wav");
+    const f5RefTxtPath = join(localShare, "voices", "user", "ref_es_f5_best.txt");
+    const f5RefText =
+      explicitRefText ??
+      (existsSync(f5RefTxtPath) ? resolveVoiceRefText(f5RefTxtPath, env) : undefined);
+
+    if (existsSync(f5Python) && existsSync(f5RefWav) && f5RefText) {
+      return {
+        provider: "f5-spanish",
+        voice: f5RefWav,
+        referenceAudioPath: f5RefWav,
+        referenceText: f5RefText,
+      };
+    }
+
+    const xttsPython =
+      env.MUZSKA_VOICE_CLONE_PYTHON?.trim() || join(localShare, "voice-env", "bin", "python");
+    const xttsRefWav = explicitRef ?? join(localShare, "voices", "user", "ref_es_clean_20s.wav");
+    if (existsSync(xttsPython) && existsSync(xttsRefWav)) {
+      return {
+        provider: "local-clone",
+        voice: xttsRefWav,
+        referenceAudioPath: xttsRefWav,
+      };
+    }
+
+    return {
+      provider: "edge-tts",
+      voice: options.defaultVoice,
+    };
+  }
+
+  return {
+    provider: chosenProvider,
+    voice: explicitRef ?? options.defaultVoice,
+    ...(explicitRef ? { referenceAudioPath: explicitRef } : {}),
+    ...(explicitRefText ? { referenceText: explicitRefText } : {}),
+  };
+}
+
+/**
+ * Selects a balanced multi-act showcase subset of scenes totaling ~previewMinutes * 60s,
+ * prioritizing Acts 1, 2, 4, 6 and ensuring core v4 VFX & transitions
+ * (`bw-zoom`, `explosion`, `smpte-cut`, `static-glitch`, `rage-red`) are represented.
+ */
+export function selectPreviewScenes(
+  scenes: MediaManifestScene[],
+  previewMinutes: number,
+): MediaManifestScene[] {
+  if (scenes.length <= 4) {
+    return scenes;
+  }
+
+  const targetSeconds = Math.max(20, previewMinutes * 60);
+  const selectedIndices = new Set<number>();
+
+  const pickFirst = (predicate: (s: MediaManifestScene, idx: number) => boolean) => {
+    const idx = scenes.findIndex((s, i) => !selectedIndices.has(i) && predicate(s, i));
+    if (idx !== -1) {
+      selectedIndices.add(idx);
+    }
+  };
+
+  // Core v4 showcase anchors across Acts 1, 2, 4, 6
+  pickFirst((s) => s.actNumber === 1 && s.visualEffect === "bw-zoom");
+  pickFirst((s) => s.actNumber === 1 && s.visualEffect === "explosion");
+  pickFirst((s) => s.actNumber === 2 && s.transitionIn === "static-glitch");
+  pickFirst((s) => s.transitionIn === "smpte-cut");
+  pickFirst((s) => s.actNumber === 4 && s.visualEffect === "rage-red");
+  pickFirst((s) => s.actNumber === 6 && s.hyperFrameOverlay.type === "scorecard");
+
+  // Fallback anchors if custom LLM script omitted some optional VFX tags
+  if (selectedIndices.size === 0) {
+    selectedIndices.add(0);
+    if (scenes.length > 1) selectedIndices.add(1);
+    selectedIndices.add(scenes.length - 1);
+  }
+
+  const currentDuration = () =>
+    Array.from(selectedIndices).reduce((sum, idx) => sum + (scenes[idx]?.estimatedSeconds ?? 0), 0);
+
+  // Fill remaining budget evenly across Acts 2, 3, 4, 5, 6 in chronological order
+  const preferredActs = [1, 2, 4, 6, 5, 3];
+  for (const actNum of preferredActs) {
+    if (currentDuration() >= targetSeconds * 0.92) break;
+    for (let i = 0; i < scenes.length; i += 1) {
+      if (selectedIndices.has(i)) continue;
+      const scene = scenes[i];
+      if (!scene || scene.actNumber !== actNum) continue;
+      if (currentDuration() + scene.estimatedSeconds > targetSeconds * 1.15) continue;
+      selectedIndices.add(i);
+      if (currentDuration() >= targetSeconds * 0.92) break;
+    }
+  }
+
+  return Array.from(selectedIndices)
+    .sort((a, b) => a - b)
+    .map((idx) => scenes[idx])
+    .filter((s): s is MediaManifestScene => s !== undefined);
+}
+
 export interface BuildMediaManifestOptions {
   captions?: boolean;
+  homeDir?: string;
+  env?: Record<string, string | undefined>;
 }
 
 export function buildMediaManifest(
@@ -95,12 +251,7 @@ export function buildMediaManifest(
   outputPath: string,
   options: BuildMediaManifestOptions = {},
 ): MediaPipelineManifest {
-  const targetDurationSeconds = Math.max(
-    request.minDurationMinutes * 60,
-    MIN_PRODUCTION_DURATION_SECONDS,
-  );
-
-  const scenes = script.acts.flatMap((act) =>
+  const allScenes: MediaManifestScene[] = script.acts.flatMap((act) =>
     act.scenes.map((scene) => ({
       sceneId: scene.sceneId,
       actNumber: scene.actNumber,
@@ -116,12 +267,25 @@ export function buildMediaManifest(
     })),
   );
 
-  const voiceProvider: VoiceProvider =
-    request.voiceProvider ?? parseEnvVoiceProvider() ?? (request.dryRun ? "fallback" : "edge-tts");
-  const envVoiceRef = process.env.MUZSKA_VOICE_REF_WAV?.trim();
-  const voiceRef =
-    request.voiceRef ?? (envVoiceRef && envVoiceRef.length > 0 ? envVoiceRef : undefined);
-  const referenceText = resolveVoiceRefText(request.voiceRefText);
+  const isPreview = typeof request.previewMinutes === "number" && request.previewMinutes > 0;
+  const scenes = isPreview
+    ? selectPreviewScenes(allScenes, request.previewMinutes as number)
+    : allScenes;
+
+  const targetDurationSeconds = isPreview
+    ? Math.max(10, Math.round(scenes.reduce((sum, s) => sum + s.estimatedSeconds, 0)))
+    : Math.max(request.minDurationMinutes * 60, MIN_PRODUCTION_DURATION_SECONDS);
+
+  const resolvedVoice = resolveAutoVoiceConfig({
+    homeDir: options.homeDir,
+    env: options.env,
+    dryRun: request.dryRun,
+    requestedProvider: request.voiceProvider,
+    requestedRef: request.voiceRef,
+    requestedRefText: request.voiceRefText,
+    defaultVoice: style.voice.ttsVoice,
+  });
+
   const captionsEnabled = Boolean(options.captions);
 
   return MediaPipelineManifestSchema.parse({
@@ -133,10 +297,12 @@ export function buildMediaManifest(
     smokeMode: Boolean(request.dryRun),
     outputPath,
     voiceover: {
-      provider: voiceProvider,
-      voice: voiceRef ?? style.voice.ttsVoice,
-      ...(voiceRef ? { referenceAudioPath: voiceRef } : {}),
-      ...(referenceText ? { referenceText } : {}),
+      provider: resolvedVoice.provider,
+      voice: resolvedVoice.voice,
+      ...(resolvedVoice.referenceAudioPath
+        ? { referenceAudioPath: resolvedVoice.referenceAudioPath }
+        : {}),
+      ...(resolvedVoice.referenceText ? { referenceText: resolvedVoice.referenceText } : {}),
       language: style.language,
       targetWpm: style.pacing.targetWpm,
       removePauses: true,

@@ -21,12 +21,12 @@ describe("MuzskaScriptwriter", () => {
     const script = await generateScript(dossier, DEFAULT_MUZSKA_STYLE_DNA, {
       jobId: "test-ds2-01",
       forceDeterministic: true,
-      minDurationMinutes: 12,
     });
 
     expect(() => ScriptDocumentSchema.parse(script)).not.toThrow();
     expect(script.generationMode).toBe("deterministic-fallback");
     expect(script.acts.length).toBe(6);
+    expect(script.totalEstimatedSeconds).toBeGreaterThanOrEqual(780);
     expect(script.totalEstimatedSeconds).toBeGreaterThanOrEqual(MIN_PRODUCTION_DURATION_SECONDS);
     expect(isProductionDurationCompliant(script)).toBe(true);
     expect(script.totalWordCount).toBeGreaterThanOrEqual(MIN_CALIBRATED_WORD_COUNT);

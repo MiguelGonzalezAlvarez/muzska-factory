@@ -20,7 +20,8 @@ import { prepareTtsNarration } from "./phonetics.ts";
  * pause removal (~14-16% compression), ensuring a >= 720s script renders >= 720s.
  */
 export const EFFECTIVE_WPM_FACTOR = 1.18;
-export const MIN_CALIBRATED_WORD_COUNT = 2350;
+export const MIN_CALIBRATED_WORD_COUNT = 2500;
+export const DEFAULT_MIN_DURATION_MINUTES = 13;
 
 export type ScriptFetchLike = (
   input: string | URL | Request,
@@ -1436,6 +1437,70 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
       pacingNote: "Conclusión sólida del bloque analítico.",
     }),
   },
+  {
+    actIndex: 1,
+    build: ({ title, sfx, query }) => ({
+      narration: `Y espera, que lo mejor de la campaña de ${title} eran las entrevistas previas al estreno. —¿Qué hace especial a vuestro proyecto? —Hemos puesto muchísima pasión y un mundo vivo que respira. Traducción simultánea del idioma corporativo: no tenemos ni idea de cómo cerrar el tercer acto.`,
+      visualCue: `Montaje rápido de entrevistas promocionales con sello irónico de "HUMO EN DIRECTO".`,
+      overlayType: "sarcastic-popup",
+      overlayText: "MUNDO VIVO QUE RESPIRA™",
+      overlaySubtext: "Traducción: sin rumbo fijo",
+      animation: "pop",
+      sfxCue: sfx,
+      transitionIn: "static-glitch",
+      visualEffect: "shake",
+      bRollQuery: query,
+      pacingNote: "Mock-dialogue corto burlando entrevistas de marketing.",
+    }),
+  },
+  {
+    actIndex: 2,
+    build: ({ title, sfx, query }) => ({
+      narration: `Otro detalle que te saca de quicio en ${title} es lo mal que gestiona la recompensa por tu esfuerzo. Te pegas un curro monumental superando el tramo más pesado, esperas un momento memorable a la altura... y te sueltan una palmadita en la espalda con confeti de baratillo. Pues qué alegría, macho.`,
+      visualCue: "Cofre o premio paródico abriéndose para revelar absolutamente nada con grillos.",
+      overlayType: "sarcastic-popup",
+      overlayText: "PREMIO DE BARATILLO",
+      overlaySubtext: "Tanto esfuerzo para esto",
+      animation: "zoom",
+      sfxCue: "crickets-deadpan",
+      transitionIn: "hard-cut",
+      visualEffect: "bw-zoom",
+      bRollQuery: query,
+      pacingNote: "Contraste seco tras esfuerzo inflado.",
+    }),
+  },
+  {
+    actIndex: 3,
+    build: ({ title, sfx, query }) => ({
+      narration: `Es que llegas a un punto con ${title} en el que ya ni te enfadas, simplemente te entra la risa floja de la desesperación. Ves venir el siguiente tropezón desde tres kilómetros de distancia y te sorprendes animando al desastre solo para comprobar hasta dónde son capaces de llegar.`,
+      visualCue: "Plano desencajado con risa nerviosa y tinte rojo suave temblando.",
+      overlayType: "sarcastic-popup",
+      overlayText: "FASE DE RISA FLOJA",
+      overlaySubtext: "Aceptación del desastre",
+      animation: "shake",
+      sfxCue: sfx,
+      transitionIn: "zoom-cut",
+      visualEffect: "rage-red",
+      bRollQuery: query,
+      pacingNote: "Escalada hacia la resignación cómica.",
+    }),
+  },
+  {
+    actIndex: 4,
+    build: ({ title, sfx, query }) => ({
+      narration: `Y luego están las recopilaciones de internet sobre ${title}, que deberían declararse patrimonio cultural de la humanidad. Gente editando durante semanas para sincronizar cada tropiezo con música de circo clásica. Si la obra original hubiera tenido la mitad de ese cariño, otro gallo nos cantaría.`,
+      visualCue: `Collage vibrante de memes y ediciones comunitarias sobre ${title}.`,
+      overlayType: "callback-meme",
+      overlayText: "PATRIMONIO DE INTERNET",
+      overlaySubtext: "Más cariño que el original",
+      animation: "pop",
+      sfxCue: sfx,
+      transitionIn: "whip-pan",
+      visualEffect: "none",
+      bRollQuery: query,
+      pacingNote: "Ritmo ágil celebrando la creatividad de los fans.",
+    }),
+  },
 ];
 
 function compileActsToScriptDocument(
@@ -1743,7 +1808,7 @@ export class MuzskaScriptwriter {
   ): Promise<ScriptDocument> {
     const jobId = options.jobId ?? `job_${Date.now()}`;
     const minSeconds = Math.max(
-      (options.minDurationMinutes ?? 12) * 60,
+      (options.minDurationMinutes ?? DEFAULT_MIN_DURATION_MINUTES) * 60,
       MIN_PRODUCTION_DURATION_SECONDS,
     );
 

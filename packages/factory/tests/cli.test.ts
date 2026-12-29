@@ -61,20 +61,38 @@ describe("Factory CLI", () => {
       "/tmp/ref.wav",
       "--voice-ref-text",
       "Hola, buenos días.",
+      "--preview-minutes",
+      "2",
       "--captions",
-      "--auto",
+      "--interactive",
     ]);
     expect(cloned).toEqual({
       command: "produce",
       title: "Monster Hunter World",
       mediaType: "videogame",
-      minDurationMinutes: 12,
+      minDurationMinutes: 13,
+      previewMinutes: 2,
       resolution: "1080p",
       styleTag: "@champion",
       voiceProvider: "f5-spanish",
       voiceRef: "/tmp/ref.wav",
       voiceRefText: "Hola, buenos días.",
       captions: true,
+      autoApprove: false,
+      dryRun: false,
+      json: false,
+    });
+
+    // Zero-flag produce defaults: 13 min, autoApprove=true, captions=false
+    const zeroFlag = parseCliArgs(["produce", "Monster Hunter World"]);
+    expect(zeroFlag).toEqual({
+      command: "produce",
+      title: "Monster Hunter World",
+      mediaType: "videogame",
+      minDurationMinutes: 13,
+      resolution: "1080p",
+      styleTag: "@champion",
+      captions: false,
       autoApprove: true,
       dryRun: false,
       json: false,
