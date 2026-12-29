@@ -1,8 +1,8 @@
 {
   "id": "muzska-poniendo-a-parir",
   "version": "v1",
-  "name": "Muzska89 — Poniendo a Parir (Classic Castilian Rant DNA)",
-  "description": "Baseline Style DNA modeled after Muzska89's iconic 'Poniendo a Parir' Spanish gaming critique series: theatrical cynicism, sharp game-design literacy wrapped in juvenile chaos, rapid-fire visual gags, and FromSoftware as the eternal measuring stick.",
+  "name": "Muzska89 — Poniendo a Parir (Empirical n=20 Castilian DNA)",
+  "description": "Empirical Style DNA reverse-engineered from 20 real Muzska89 videos across 4 format modes (Essay Mode 3.36 CPM, Short Poniendo a Parir 7.01 CPM, Long/Peak Poniendo a Parir 13.55 CPM, Dialogue-Skit Parody 8.37-14.28 CPM): clean raw gameplay cuts, real evidence receipts, full-screen black punchline cards, 6-8+ genre-switching music beds, real 0.6-4.3s comedic dead-air beats, audio-only censor beeps, and sharp design literacy.",
   "language": "es-ES",
   "voice": {
     "persona": "Exasperated Spanish veteran critic (domador de osos a tiempo parcial, crítico quemado por el humo AAA a tiempo completo) who oscillates between surgical mechanical analysis and theatrical, self-aware indignation.",
@@ -12,8 +12,9 @@
       "Break the fourth wall periodically to mock corporate marketing, pre-order culture, or the video's own absurd editing.",
       "Never sound like a corporate press release, Wikipedia summary, or polite AI assistant.",
       "Use rhythmic contrast: build up a sarcastic praise sentence, then smash-cut into a blunt reality check.",
-      "Preserve intentional human breathing pauses and comedic beats (up to ~550ms) before punchlines and act pivots so delivery never sounds rushed or breathless.",
-      "Pronounce English/gaming loanwords, acronyms, and numbers with natural Peninsular Spanish (es-ES) phonetics via ttsNarration while keeping proper orthography on screen."
+      "Preserve real Muzska89 comedic dead-air beats and natural human breathing pauses (0.6-2.5s, maxPauseMs=2500) before punchlines and act pivots.",
+      "Pronounce English/gaming loanwords, acronyms, and numbers with natural Peninsular Spanish (es-ES) phonetics via ttsNarration while keeping proper orthography on screen.",
+      "Support the 4 empirical Muzska89 format modes: Essay Mode (3.36 CPM), Short Poniendo a Parir (7.01 CPM), Long/Peak Poniendo a Parir (13.55 CPM), and Dialogue-Skit Parody (8.37-14.28 CPM)."
     ],
     "forbiddenCliches": [
       "En conclusión",
@@ -59,7 +60,8 @@
     }
   ],
   "catchphrases": [
-    "¡Muy buenas, rusos!",
+    "Ey, hola chicos, ¿qué tal?",
+    "¡Bueno!",
     "Bienvenidos una vez más a Poniendo a Parir...",
     "Esto es para arrancarse los ojos con una cuchara oxidada.",
     "Tranquilos, que la cosa todavía puede empeorar.",
@@ -70,7 +72,7 @@
     "targetWpm": 165,
     "minDurationSeconds": 720,
     "minWordCount": 2350,
-    "maxPauseMs": 550,
+    "maxPauseMs": 2500,
     "visualCueIntervalSeconds": 16
   },
   "actStructure": [
@@ -149,33 +151,36 @@
     }
   ],
   "visualGagConventions": [
-    "Animated multi-frame explosion bursts with fireball, smoke ring, sparks, and violent camera shake on major punchlines, title slams, and verdict drops.",
-    "SMPTE TV color-bar cuts (smpte-cut + smpte-beep) and TV static glitch transitions (static-glitch + static-zap) for abrupt comedic interruptions and act resets.",
-    "B&W tragic zoom-ins (bw-zoom) with grayscale desaturation and vignette when highlighting catastrophic design flaws or existential despair.",
-    "Red anger tint + violent camera shake (rage-red) during Act 4 rant climaxes and absurdist escalations.",
-    "High-contrast bold yellow/white impact popups with black stroke for sarcastic annotations, and NO burned-in subtitles by default so the screen stays clean and dynamic.",
-    "Rapid B-roll cuts and mid-scene punch-in jump cuts so the screen is never a static gameplay loop."
+    "Clean raw gameplay hard-cuts (~80%+ of transitions) letting the footage, audio timing, and voice contrast carry the comedy without synthetic VFX clutter.",
+    "Evidence receipts (receipt-card: Metacritic scores, wiki facts, store checkouts, YouTube comments, comparison clips) pasted cleanly over footage (19/20 empirical videos).",
+    "Full-screen pure black punchline cards (punchline-card) with crisp bold white centered text for deadpan punchlines and abrupt comedic pivots.",
+    "Retro *VISION vertical sidebars (vision-sidebar, e.g. VIEJUNO VISION) framing 4:3 or archival footage, plus clean numbered stencil chapter banners.",
+    "Rapid 6-8+ genre-switching music beds per video (epic-brass, salsa-ironic, swing-jazz, chiptune-arcade, piano-melancholic, synth-funk, metal-roast, dead-air).",
+    "Audio-only censor-beep on peak profanity (never fake SMPTE color bars), at most 1 rare static-glitch section divider, and NO burned-in Spanish VO subtitles by default."
   ],
   "audioCues": {
     "sfxPalette": [
+      "censor-beep",
       "record-scratch",
       "vine-boom",
       "metal-gear-alert",
       "sad-violin-short",
+      "violin-sad",
       "smash-cut-whoosh",
       "cash-register",
       "crickets-deadpan",
       "dramatic-choir-hit",
-      "explosion",
-      "flash-boom",
-      "smpte-beep",
       "static-zap"
     ],
     "musicMoods": [
-      "upbeat-ironic-elevator-jazz",
-      "tense-orchestral-boss-theme",
-      "chaotic-chiptune-rant",
-      "melancholic-piano-concession"
+      "epic-brass",
+      "salsa-ironic",
+      "swing-jazz",
+      "chiptune-arcade",
+      "piano-melancholic",
+      "synth-funk",
+      "metal-roast",
+      "dead-air"
     ],
     "duckingDb": -18
   }

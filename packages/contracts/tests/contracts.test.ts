@@ -109,7 +109,7 @@ describe("@muzska/contracts schemas", () => {
     expect(manifest.targetDurationSeconds).toBe(720);
     expect(manifest.voiceover.provider).toBe("auto");
     expect(manifest.voiceover.voice).toBe("es-ES-AlvaroNeural");
-    expect(manifest.voiceover.maxPauseMs).toBe(550);
+    expect(manifest.voiceover.maxPauseMs).toBe(2500);
     expect(manifest.captions.enabled).toBe(false);
     expect(manifest.captions.burnIn).toBe(false);
     expect(manifest.captions.engine).toBe("whisperx");
@@ -122,14 +122,15 @@ describe("@muzska/contracts schemas", () => {
     expect(dna.version).toBe("v1");
     expect(dna.pacing.minDurationSeconds).toBeGreaterThanOrEqual(MIN_PRODUCTION_DURATION_SECONDS);
     expect(dna.pacing.minWordCount).toBe(2350);
-    expect(dna.pacing.maxPauseMs).toBe(550);
+    expect(dna.pacing.maxPauseMs).toBe(2500);
     expect(dna.voice.forbiddenCliches).toContain("una montaña rusa");
     expect(dna.voice.forbiddenCliches).toContain("es un videojuego de");
-    expect(dna.audioCues.sfxPalette).toContain("explosion");
-    expect(dna.audioCues.sfxPalette).toContain("flash-boom");
-    expect(dna.audioCues.sfxPalette).toContain("smpte-beep");
+    expect(dna.catchphrases).not.toContain("¡Muy buenas, rusos!");
+    expect(dna.audioCues.sfxPalette).toContain("censor-beep");
     expect(dna.audioCues.sfxPalette).toContain("static-zap");
-    expect(dna.visualGagConventions.join(" ").toLowerCase()).toContain("no burned-in subtitles");
+    expect(dna.audioCues.musicMoods).toContain("salsa-ironic");
+    expect(dna.audioCues.musicMoods).toContain("dead-air");
+    expect(dna.visualGagConventions.join(" ").toLowerCase()).toContain("no burned-in");
     expect(dna.actStructure.length).toBe(6);
     const totalPercent = dna.actStructure.reduce(
       (sum, act) => sum + act.targetPercentOfDuration,
@@ -251,5 +252,72 @@ describe("@muzska/contracts schemas", () => {
 
     expect(manifest.scenes[0]?.transitionIn).toBe("smpte-cut");
     expect(manifest.scenes[0]?.visualEffect).toBe("explosion");
+  });
+
+  test("v6 empirical Muzska89 overlay types, musicMood, editorialNote, and 2500ms pause default", () => {
+    const manifest = MediaPipelineManifestSchema.parse({
+      jobId: "job-v6",
+      title: "Monster Hunter World",
+      outputPath: "output/mhw-v6.mp4",
+      voiceover: {},
+      captions: {},
+      audio: {},
+      scenes: [
+        {
+          sceneId: "s1",
+          actNumber: 1,
+          narration: "Ey, hola chicos, ¿qué tal?",
+          ttsNarration: "Ey, hola chicos, qué tal.",
+          estimatedSeconds: 8,
+          visualCue: "Evidence receipt over clean gameplay",
+          bRollQuery: "Monster Hunter World gameplay",
+          sfxCue: "censor-beep",
+          musicMood: "salsa-ironic",
+          editorialNote: "Nota del editor: sí, de verdad costaba 70 euros.",
+          hyperFrameOverlay: {
+            type: "receipt-card",
+            text: "METACRITIC: 90",
+            subtext: "Y el menú sigue en 2004",
+          },
+          transitionIn: "hard-cut",
+          visualEffect: "none",
+        },
+        {
+          sceneId: "s2",
+          actNumber: 2,
+          narration: "No.",
+          estimatedSeconds: 3,
+          visualCue: "Full-screen black punchline card",
+          bRollQuery: "Monster Hunter World menu",
+          sfxCue: "record-scratch",
+          musicMood: "dead-air",
+          hyperFrameOverlay: {
+            type: "punchline-card",
+            text: "NO.",
+          },
+        },
+        {
+          sceneId: "s3",
+          actNumber: 3,
+          narration: "Bienvenidos a Viejuno Vision.",
+          estimatedSeconds: 6,
+          visualCue: "Retro sidebar frame",
+          bRollQuery: "Monster Hunter Freedom Unite PSP",
+          sfxCue: "static-zap",
+          musicMood: "chiptune-arcade",
+          hyperFrameOverlay: {
+            type: "vision-sidebar",
+            text: "VIEJUNO VISION",
+          },
+        },
+      ],
+    });
+
+    expect(manifest.voiceover.maxPauseMs).toBe(2500);
+    expect(manifest.scenes[0]?.hyperFrameOverlay.type).toBe("receipt-card");
+    expect(manifest.scenes[0]?.musicMood).toBe("salsa-ironic");
+    expect(manifest.scenes[0]?.editorialNote).toContain("70 euros");
+    expect(manifest.scenes[1]?.hyperFrameOverlay.type).toBe("punchline-card");
+    expect(manifest.scenes[2]?.hyperFrameOverlay.type).toBe("vision-sidebar");
   });
 });

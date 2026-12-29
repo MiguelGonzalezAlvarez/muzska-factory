@@ -43,7 +43,7 @@ cd services/media-engine && uv sync --dev
 
 ### Produce a Video
 
-Zero-flag defaults: **13-minute** full production, **auto-detected local cloned voice** (`f5-spanish` -> `local-clone` -> `edge-tts` fallback), automatic Peninsular Spanish (`es-ES`) phonetics, natural human breathing pauses (`maxPauseMs: 550`), **zero burned-in subtitles**, and full v4 Muzska89 editing (volumetric explosions, SMPTE color bars, TV static glitches, `bw-zoom`, `rage-red`, and `whip-pan` transitions).
+Zero-flag defaults: **13-minute** full production, **auto-detected local cloned voice** (`f5-spanish` -> `local-clone` -> `edge-tts` fallback), automatic Peninsular Spanish (`es-ES`) phonetics, real Muzska89 comedic dead-air beats (`maxPauseMs: 2500`), **zero burned-in subtitles**, and **empirical `n=20` Muzska89 editing** (clean raw gameplay cuts, evidence `receipt-card`s, pure-black `punchline-card`s, retro `*VISION` sidebars, 6–8+ genre-switching `musicMood` beds, and audio-only `censor-beep`s).
 
 ```bash
 # Full 13-minute production with your auto-detected cloned voice (zero flags needed!)
@@ -109,5 +109,6 @@ The factory runs end-to-end even without paid API keys thanks to deterministic o
 ## Documentation
 
 - [System Architecture](docs/ARCHITECTURE.md)
+- [Muzska89 Empirical Master Bible (`n=20` study)](docs/muzska-study/MUZSKA89_MASTER_BIBLE.md)
 - [Muzska89 "Poniendo a Parir" Style DNA](docs/MUZSKA_STYLE_DNA.md)
 - [Baseline Style DNA Preset (`v1`)](registry/presets/muzska_v1.json)

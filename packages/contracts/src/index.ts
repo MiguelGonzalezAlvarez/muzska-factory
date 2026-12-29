@@ -74,8 +74,8 @@ export const MuzskaStyleDNASchema = z.object({
   pacing: z.object({
     targetWpm: z.number().int().min(100).max(240).default(DEFAULT_TARGET_WPM),
     minDurationSeconds: z.number().int().min(60).default(MIN_PRODUCTION_DURATION_SECONDS),
-    minWordCount: z.number().int().min(100).default(1950),
-    maxPauseMs: z.number().int().min(50).max(1000).default(220),
+    minWordCount: z.number().int().min(100).default(2350),
+    maxPauseMs: z.number().int().min(50).max(5000).default(2500),
     visualCueIntervalSeconds: z.number().min(3).max(60).default(16),
   }),
   actStructure: z.array(ActTemplateSchema).min(3),
@@ -117,6 +117,9 @@ export const HyperFrameOverlayTypeSchema = z.enum([
   "chapter-banner",
   "scorecard",
   "callback-meme",
+  "punchline-card",
+  "receipt-card",
+  "vision-sidebar",
   "none",
 ]);
 export type HyperFrameOverlayType = z.infer<typeof HyperFrameOverlayTypeSchema>;
@@ -167,6 +170,7 @@ export const ScriptSceneSchema = z.object({
   sfxCue: z.string().min(1),
   bRollQuery: z.string().min(1),
   pacingNote: z.string().min(1),
+  musicMood: z.string().optional(),
   transitionIn: TransitionTypeSchema.optional(),
   visualEffect: VisualEffectSchema.optional(),
 });
@@ -287,6 +291,8 @@ export const MediaManifestSceneSchema = z.object({
   bRollQuery: z.string().min(1),
   sfxCue: z.string().min(1),
   hyperFrameOverlay: HyperFrameOverlaySchema,
+  musicMood: z.string().optional(),
+  editorialNote: z.string().optional(),
   transitionIn: TransitionTypeSchema.optional(),
   visualEffect: VisualEffectSchema.optional(),
 });
@@ -308,7 +314,7 @@ export const MediaPipelineManifestSchema = z.object({
     language: z.string().min(2).default("es-ES"),
     targetWpm: z.number().int().min(100).max(240).default(DEFAULT_TARGET_WPM),
     removePauses: z.boolean().default(true),
-    maxPauseMs: z.number().int().min(50).max(1000).default(550),
+    maxPauseMs: z.number().int().min(50).max(5000).default(2500),
   }),
   captions: z.object({
     enabled: z.boolean().default(false),
