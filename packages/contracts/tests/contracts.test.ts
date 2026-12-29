@@ -97,6 +97,9 @@ describe("@muzska/contracts schemas", () => {
     expect(manifest.resolution).toBe("1080p");
     expect(manifest.targetDurationSeconds).toBe(720);
     expect(manifest.voiceover.voice).toBe("es-ES-AlvaroNeural");
+    expect(manifest.voiceover.maxPauseMs).toBe(550);
+    expect(manifest.captions.enabled).toBe(false);
+    expect(manifest.captions.burnIn).toBe(false);
     expect(manifest.captions.engine).toBe("whisperx");
   });
 
@@ -107,8 +110,11 @@ describe("@muzska/contracts schemas", () => {
     expect(dna.version).toBe("v1");
     expect(dna.pacing.minDurationSeconds).toBeGreaterThanOrEqual(MIN_PRODUCTION_DURATION_SECONDS);
     expect(dna.pacing.minWordCount).toBe(2350);
+    expect(dna.pacing.maxPauseMs).toBe(550);
     expect(dna.voice.forbiddenCliches).toContain("una montaña rusa");
     expect(dna.voice.forbiddenCliches).toContain("es un videojuego de");
+    expect(dna.audioCues.sfxPalette).toContain("explosion");
+    expect(dna.audioCues.sfxPalette).toContain("flash-boom");
     expect(dna.actStructure.length).toBe(6);
     const totalPercent = dna.actStructure.reduce(
       (sum, act) => sum + act.targetPercentOfDuration,
@@ -158,7 +164,8 @@ describe("@muzska/contracts schemas", () => {
             {
               sceneId: "act6_scene01",
               actNumber: 6,
-              narration: "Te quiero, pero me haces daño.",
+              narration: "Te quiero, Dark Souls II, pero me haces daño.",
+              ttsNarration: "Te quiero, Dárk Sóuls dos... pero me haces daño.",
               estimatedSeconds: 740,
               wordCount: 2400,
               visualCue: "Final troll scorecard",
@@ -190,5 +197,8 @@ describe("@muzska/contracts schemas", () => {
       "VEREDICTO MUZSKA",
     );
     expect(scriptWithNewFields.acts[0]?.scenes[0]?.hyperFrameOverlay.durationSeconds).toBe(4.5);
+    expect(scriptWithNewFields.acts[0]?.scenes[0]?.ttsNarration).toBe(
+      "Te quiero, Dárk Sóuls dos... pero me haces daño.",
+    );
   });
 });

@@ -11,7 +11,9 @@
       "Alternate between genuine design literacy (pacing, level design, hitboxes, atmosphere, narrative coherence) and absurd comedic hyperbole.",
       "Break the fourth wall periodically to mock corporate marketing, pre-order culture, or the video's own absurd editing.",
       "Never sound like a corporate press release, Wikipedia summary, or polite AI assistant.",
-      "Use rhythmic contrast: build up a sarcastic praise sentence, then smash-cut into a blunt reality check."
+      "Use rhythmic contrast: build up a sarcastic praise sentence, then smash-cut into a blunt reality check.",
+      "Preserve intentional human breathing pauses and comedic beats (up to ~550ms) before punchlines and act pivots so delivery never sounds rushed or breathless.",
+      "Pronounce English/gaming loanwords, acronyms, and numbers with natural Peninsular Spanish (es-ES) phonetics via ttsNarration while keeping proper orthography on screen."
     ],
     "forbiddenCliches": [
       "En conclusión",
@@ -68,7 +70,7 @@
     "targetWpm": 165,
     "minDurationSeconds": 720,
     "minWordCount": 2350,
-    "maxPauseMs": 220,
+    "maxPauseMs": 550,
     "visualCueIntervalSeconds": 16
   },
   "actStructure": [
@@ -162,7 +164,9 @@
       "smash-cut-whoosh",
       "cash-register",
       "crickets-deadpan",
-      "dramatic-choir-hit"
+      "dramatic-choir-hit",
+      "explosion",
+      "flash-boom"
     ],
     "musicMoods": [
       "upbeat-ironic-elevator-jazz",
