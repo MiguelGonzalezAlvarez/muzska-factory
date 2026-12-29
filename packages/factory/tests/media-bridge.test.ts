@@ -259,5 +259,51 @@ describe("MediaEngineBridge", () => {
         process.env.MUZSKA_VOICE_REF_WAV = prevRef;
       }
     }
+
+    // Verify f5-spanish + voiceRefText (both inline and file path + env)
+    const tmp = createTempDir("muzska-f5-reftext-");
+    const refTextFile = join(tmp, "ref.txt");
+    writeFileSync(refTextFile, "Hola, buenos días desde archivo.\n", "utf8");
+
+    const f5FileReq = VideoJobRequestSchema.parse({
+      title: "Monster Hunter World",
+      mediaType: "videogame",
+      voiceProvider: "f5-spanish",
+      voiceRef: "/tmp/ref_f5.wav",
+      voiceRefText: refTextFile,
+      dryRun: false,
+    });
+    const f5FileManifest = buildMediaManifest(
+      script,
+      f5FileReq,
+      DEFAULT_MUZSKA_STYLE_DNA,
+      "/tmp/out-f5.mp4",
+    );
+    expect(f5FileManifest.voiceover.provider).toBe("f5-spanish");
+    expect(f5FileManifest.voiceover.referenceText).toBe("Hola, buenos días desde archivo.");
+
+    const prevRefText = process.env.MUZSKA_VOICE_REF_TEXT;
+    try {
+      process.env.MUZSKA_VOICE_REF_TEXT = "Texto inline por entorno.";
+      const f5EnvReq = VideoJobRequestSchema.parse({
+        title: "Monster Hunter World",
+        mediaType: "videogame",
+        voiceProvider: "f5-spanish",
+        dryRun: false,
+      });
+      const f5EnvManifest = buildMediaManifest(
+        script,
+        f5EnvReq,
+        DEFAULT_MUZSKA_STYLE_DNA,
+        "/tmp/out-f5-env.mp4",
+      );
+      expect(f5EnvManifest.voiceover.referenceText).toBe("Texto inline por entorno.");
+    } finally {
+      if (prevRefText === undefined) {
+        Reflect.deleteProperty(process.env, "MUZSKA_VOICE_REF_TEXT");
+      } else {
+        process.env.MUZSKA_VOICE_REF_TEXT = prevRefText;
+      }
+    }
   });
 });

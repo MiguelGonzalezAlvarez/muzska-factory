@@ -28,6 +28,7 @@ export interface ProduceCliCommand {
   styleTag: string;
   voiceProvider?: VoiceProvider;
   voiceRef?: string;
+  voiceRefText?: string;
   autoApprove: boolean;
   dryRun: boolean;
   json: boolean;
@@ -81,6 +82,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
     let styleTag = "@champion";
     let voiceProvider: VoiceProvider | undefined;
     let voiceRef: string | undefined;
+    let voiceRefText: string | undefined;
     let autoApprove = false;
     let dryRun = false;
     let json = false;
@@ -111,6 +113,10 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
         const val = args[++i];
         if (!val) throw new Error("--voice-ref requires a path");
         voiceRef = val;
+      } else if (arg === "--voice-ref-text") {
+        const val = args[++i];
+        if (!val) throw new Error("--voice-ref-text requires text or a file path");
+        voiceRefText = val;
       } else if (arg === "--auto") {
         autoApprove = true;
       } else if (arg === "--dry-run") {
@@ -141,6 +147,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
       styleTag,
       ...(voiceProvider ? { voiceProvider } : {}),
       ...(voiceRef ? { voiceRef } : {}),
+      ...(voiceRefText ? { voiceRefText } : {}),
       autoApprove,
       dryRun,
       json,
@@ -232,7 +239,7 @@ export function formatHelpText(): string {
     "Muzska89 'Poniendo a Parir' AI Video Software Factory CLI",
     "",
     "Usage:",
-    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 12] [--resolution 1080p|4k] [--style @champion] [--voice-provider edge-tts|elevenlabs|gemini|local-clone|offline] [--voice-ref <path>] [--auto] [--dry-run] [--json]',
+    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 12] [--resolution 1080p|4k] [--style @champion] [--voice-provider edge-tts|elevenlabs|gemini|local-clone|f5-spanish|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--auto] [--dry-run] [--json]',
     "  resume <runId> [--json]",
     "  status <runId> [--json]",
     "  registry list [--json]",
@@ -291,6 +298,7 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
       styleTag: parsed.styleTag,
       voiceProvider: parsed.voiceProvider,
       voiceRef: parsed.voiceRef,
+      voiceRefText: parsed.voiceRefText,
       autoApprove: parsed.autoApprove,
       dryRun: parsed.dryRun,
     });

@@ -55,9 +55,11 @@ describe("Factory CLI", () => {
       "produce",
       "Monster Hunter World",
       "--voice-provider",
-      "local-clone",
+      "f5-spanish",
       "--voice-ref",
       "/tmp/ref.wav",
+      "--voice-ref-text",
+      "Hola, buenos días.",
       "--auto",
     ]);
     expect(cloned).toEqual({
@@ -67,8 +69,9 @@ describe("Factory CLI", () => {
       minDurationMinutes: 12,
       resolution: "1080p",
       styleTag: "@champion",
-      voiceProvider: "local-clone",
+      voiceProvider: "f5-spanish",
       voiceRef: "/tmp/ref.wav",
+      voiceRefText: "Hola, buenos días.",
       autoApprove: true,
       dryRun: false,
       json: false,

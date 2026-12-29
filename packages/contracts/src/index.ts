@@ -15,6 +15,7 @@ export const VoiceProviderSchema = z.enum([
   "gemini",
   "local-clone",
   "xtts",
+  "f5-spanish",
   "offline",
   "fallback",
 ]);
@@ -31,6 +32,7 @@ export const VideoJobRequestSchema = z.object({
   language: z.string().trim().min(2).optional().default("es-ES"),
   voiceProvider: VoiceProviderSchema.optional(),
   voiceRef: z.string().trim().min(1).optional(),
+  voiceRefText: z.string().trim().min(1).optional(),
 });
 export type VideoJobRequest = z.infer<typeof VideoJobRequestSchema>;
 
@@ -274,6 +276,7 @@ export const MediaPipelineManifestSchema = z.object({
     provider: VoiceProviderSchema.default("edge-tts"),
     voice: z.string().min(1).default("es-ES-AlvaroNeural"),
     referenceAudioPath: z.string().min(1).optional(),
+    referenceText: z.string().min(1).optional(),
     language: z.string().min(2).default("es-ES"),
     targetWpm: z.number().int().min(100).max(240).default(DEFAULT_TARGET_WPM),
     removePauses: z.boolean().default(true),

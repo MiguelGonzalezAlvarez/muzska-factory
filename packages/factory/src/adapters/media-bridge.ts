@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
@@ -69,6 +69,20 @@ function parseEnvVoiceProvider(): VoiceProvider | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+function resolveVoiceRefText(rawValue?: string): string | undefined {
+  const candidate = rawValue?.trim() || process.env.MUZSKA_VOICE_REF_TEXT?.trim();
+  if (!candidate) return undefined;
+  try {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      const content = readFileSync(candidate, "utf8").trim();
+      return content.length > 0 ? content : undefined;
+    }
+  } catch {
+    // Treat as inline text if stat/read fails
+  }
+  return candidate;
+}
+
 export function buildMediaManifest(
   script: ScriptDocument,
   request: VideoJobRequest,
@@ -98,6 +112,7 @@ export function buildMediaManifest(
   const envVoiceRef = process.env.MUZSKA_VOICE_REF_WAV?.trim();
   const voiceRef =
     request.voiceRef ?? (envVoiceRef && envVoiceRef.length > 0 ? envVoiceRef : undefined);
+  const referenceText = resolveVoiceRefText(request.voiceRefText);
 
   return MediaPipelineManifestSchema.parse({
     jobId: script.jobId,
@@ -111,6 +126,7 @@ export function buildMediaManifest(
       provider: voiceProvider,
       voice: voiceRef ?? style.voice.ttsVoice,
       ...(voiceRef ? { referenceAudioPath: voiceRef } : {}),
+      ...(referenceText ? { referenceText } : {}),
       language: style.language,
       targetWpm: style.pacing.targetWpm,
       removePauses: true,
