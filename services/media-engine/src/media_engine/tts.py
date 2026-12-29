@@ -1,6 +1,7 @@
 """Pluggable TTS voiceover synthesizer for Castilian Spanish narration.
 
 Supported providers:
+- `f5-spanish`: Local zero-shot Castilian Spanish cloning via `jpgallegoar/F5-Spanish`.
 - `local-clone` / `xtts`: Local zero-shot voice cloning via Coqui XTTS-v2 in an isolated venv.
 - `edge-tts`: Realistic Castilian Spanish neural voice (`es-ES-AlvaroNeural`).
 - `elevenlabs`: Optional API synthesis when `ELEVENLABS_API_KEY` is configured.
@@ -14,6 +15,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -26,6 +28,9 @@ from media_engine.models import VoiceoverConfig, WordTimestamp
 
 DEFAULT_VOICE_CLONE_PYTHON = (
     Path.home() / ".local" / "share" / "muzska-factory" / "voice-env" / "bin" / "python"
+)
+DEFAULT_F5_PYTHON = (
+    Path.home() / ".local" / "share" / "muzska-factory" / "f5-env" / "bin" / "python"
 )
 DEFAULT_VOICE_REF_DIR = Path.home() / ".local" / "share" / "muzska-factory" / "voices" / "user"
 _LOCAL_CLONE_LOCK = threading.Lock()
@@ -504,12 +509,284 @@ class LocalVoiceCloneTTS:
         return batch["single"]
 
 
+def sanitize_f5_text(text: str) -> str:
+    """Normalize Spanish text for F5-TTS to avoid inverted-punctuation tokenization glitches."""
+    cleaned = text.replace("¡", "").replace("¿", "")
+    cleaned = cleaned.replace("…", ", ").replace("...", ", ")
+    cleaned = cleaned.replace("“", '"').replace("”", '"').replace("«", '"').replace("»", '"')
+    cleaned = cleaned.replace('"', "")
+    cleaned = re.sub(r"\s*,\s*,+", ", ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def split_f5_chunks(text: str, *, max_chars: int = 160) -> list[str]:
+    """Split sanitized text into sentence chunks, merging tiny exclamations into prior chunk."""
+    sanitized = sanitize_f5_text(text)
+    if not sanitized:
+        return []
+    raw_parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", sanitized) if p.strip()]
+    chunks: list[str] = []
+    for part in raw_parts:
+        word_count = len(part.split())
+        if chunks and (word_count <= 2 or len(chunks[-1]) + 1 + len(part) <= max_chars):
+            chunks[-1] = f"{chunks[-1]} {part}"
+        else:
+            chunks.append(part)
+    return chunks
+
+
+_F5_BATCH_SCRIPT = r"""
+import json, os, sys, time
+from pathlib import Path
+
+payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+ref_wav = payload["ref_wav"]
+ref_text = payload["ref_text"]
+speed = float(payload.get("speed", 0.90))
+nfe_step = int(payload.get("nfe_step", 28))
+cfg_strength = float(payload.get("cfg_strength", 2.0))
+pause_seconds = float(payload.get("pause_seconds", 0.22))
+items = payload["items"]
+
+import numpy as np
+import soundfile as sf
+import torch
+from huggingface_hub import hf_hub_download
+from f5_tts.api import F5TTS
+
+threads = max(1, min(os.cpu_count() or 4, 8))
+torch.set_num_threads(threads)
+repo = "jpgallegoar/F5-Spanish"
+ckpt = hf_hub_download(repo_id=repo, filename="model_1200000.safetensors")
+vocab = hf_hub_download(repo_id=repo, filename="vocab.txt")
+
+t0 = time.time()
+f5 = F5TTS(model="F5TTS_Base", ckpt_file=ckpt, vocab_file=vocab, device="cpu")
+load_s = time.time() - t0
+
+results = []
+for item in items:
+    t1 = time.time()
+    chunks = item["chunks"]
+    parts = []
+    sr_out = 24000
+    for idx, text in enumerate(chunks):
+        wav, sr, _ = f5.infer(
+            ref_file=ref_wav,
+            ref_text=ref_text,
+            gen_text=text,
+            nfe_step=nfe_step,
+            cfg_strength=cfg_strength,
+            speed=speed,
+            remove_silence=True,
+        )
+        sr_out = sr
+        arr = np.asarray(wav, dtype=np.float32).squeeze()
+        if arr.size:
+            parts.append(arr)
+            if idx + 1 < len(chunks):
+                parts.append(np.zeros(int(sr_out * pause_seconds), dtype=np.float32))
+    out_path = item["output_path"]
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    combined = np.concatenate(parts) if parts else np.zeros(sr_out, dtype=np.float32)
+    sf.write(out_path, combined, sr_out)
+    results.append({
+        "id": item["id"],
+        "output_path": out_path,
+        "duration_seconds": float(len(combined) / sr_out),
+        "synth_seconds": time.time() - t1,
+    })
+
+print(json.dumps({"load_seconds": load_s, "results": results}))
+"""
+
+
+class F5SpanishTTS:
+    """Local zero-shot Castilian Spanish voice cloning backend using `jpgallegoar/F5-Spanish`.
+
+    Runs inside an isolated Python venv (default:
+    `~/.local/share/muzska-factory/f5-env/bin/python`) so heavy PyTorch / F5-TTS
+    dependencies never pollute the core media-engine environment or CI.
+    """
+
+    name = "f5-spanish"
+
+    def __init__(
+        self,
+        *,
+        python_bin: Path | None = None,
+        ref_dir: Path | None = None,
+        ref_wav: str | None = None,
+        ref_text: str | None = None,
+        speed: float = 0.90,
+        nfe_step: int = 28,
+        cfg_strength: float = 2.0,
+        pause_seconds: float = 0.22,
+    ) -> None:
+        env_py = os.environ.get("MUZSKA_F5_PYTHON")
+        self.python_bin = (
+            Path(python_bin).expanduser()
+            if python_bin
+            else (Path(env_py).expanduser() if env_py else DEFAULT_F5_PYTHON)
+        )
+        env_dir = os.environ.get("MUZSKA_VOICE_REF_DIR")
+        self.ref_dir = (
+            Path(ref_dir).expanduser()
+            if ref_dir
+            else (Path(env_dir).expanduser() if env_dir else DEFAULT_VOICE_REF_DIR)
+        )
+        self.ref_wav = ref_wav or os.environ.get("MUZSKA_VOICE_REF_WAV")
+        self.ref_text = ref_text or os.environ.get("MUZSKA_VOICE_REF_TEXT")
+        self.speed = speed
+        self.nfe_step = nfe_step
+        self.cfg_strength = cfg_strength
+        self.pause_seconds = pause_seconds
+
+    def resolve_reference_wav(self, override_ref: str | None = None) -> Path | None:
+        """Resolve a single clean Spanish reference WAV path."""
+        explicit = override_ref or self.ref_wav
+        if explicit:
+            first = explicit.split(",")[0].strip()
+            candidate = Path(first).expanduser()
+            return candidate if candidate.is_file() else None
+        if not self.ref_dir.is_dir():
+            return None
+        for name in ("ref_es_f5_best.wav", "ref_es_f5_clean.wav", "ref_es_clean_20s.wav"):
+            p = self.ref_dir / name
+            if p.is_file():
+                return p
+        clean_wavs = sorted(self.ref_dir.glob("*_clean.wav"))
+        return clean_wavs[0] if clean_wavs else None
+
+    def resolve_reference_text(
+        self,
+        ref_wav: Path | None,
+        override_text: str | None = None,
+    ) -> str | None:
+        """Resolve reference transcript from literal string, file path, or `.txt` sidecar."""
+        explicit = override_text or self.ref_text
+        if explicit:
+            stripped = explicit.strip()
+            maybe_path = Path(stripped).expanduser()
+            if maybe_path.is_file():
+                content = maybe_path.read_text(encoding="utf-8").strip()
+                return content or None
+            return stripped or None
+        if ref_wav is not None:
+            sidecar = ref_wav.with_suffix(".txt")
+            if sidecar.is_file():
+                content = sidecar.read_text(encoding="utf-8").strip()
+                return content or None
+        return None
+
+    def is_available(
+        self,
+        override_ref: str | None = None,
+        override_text: str | None = None,
+    ) -> bool:
+        """Return True when isolated F5 venv, reference WAV, and transcript are available."""
+        if not self.python_bin.is_file():
+            return False
+        ref_wav = self.resolve_reference_wav(override_ref)
+        if ref_wav is None:
+            return False
+        return bool(self.resolve_reference_text(ref_wav, override_text))
+
+    def synthesize_batch(
+        self,
+        items: list[tuple[str, str, Path]],
+        config: VoiceoverConfig,
+        *,
+        timeout: int = 1800,
+    ) -> dict[str, SynthesisResult]:
+        """Synthesize multiple `(item_id, text, output_path)` entries loading F5-Spanish once."""
+        if not items:
+            return {}
+        ref_wav = self.resolve_reference_wav(config.voice_ref)
+        if not self.python_bin.is_file():
+            raise RuntimeError(f"F5-Spanish Python not found: {self.python_bin}")
+        if ref_wav is None:
+            raise RuntimeError(f"No F5-Spanish reference WAV found in {self.ref_dir}")
+        ref_text = self.resolve_reference_text(ref_wav, config.voice_ref_text)
+        if not ref_text:
+            raise RuntimeError(
+                f"No F5-Spanish reference transcript found (expected {ref_wav.with_suffix('.txt')})"
+            )
+
+        with tempfile.TemporaryDirectory(prefix="muzska_f5_") as tmp:
+            tmp_dir = Path(tmp)
+            raw_items = [
+                {
+                    "id": item_id,
+                    "chunks": split_f5_chunks(text),
+                    "output_path": str(tmp_dir / f"{idx:03d}_{item_id}.wav"),
+                }
+                for idx, (item_id, text, _out) in enumerate(items)
+            ]
+            job_json = tmp_dir / "job.json"
+            job_json.write_text(
+                json.dumps(
+                    {
+                        "ref_wav": str(ref_wav),
+                        "ref_text": ref_text,
+                        "speed": self.speed,
+                        "nfe_step": self.nfe_step,
+                        "cfg_strength": self.cfg_strength,
+                        "pause_seconds": self.pause_seconds,
+                        "items": raw_items,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            with _LOCAL_CLONE_LOCK:
+                res = subprocess.run(
+                    [str(self.python_bin), "-c", _F5_BATCH_SCRIPT, str(job_json)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=timeout,
+                )
+            if res.returncode != 0:
+                raise RuntimeError(
+                    f"F5SpanishTTS failed (exit {res.returncode}): {res.stderr[-1200:]}"
+                )
+
+            results: dict[str, SynthesisResult] = {}
+            for (item_id, text, out_path), raw_item in zip(items, raw_items, strict=True):
+                raw_wav = Path(raw_item["output_path"])
+                if not raw_wav.is_file():
+                    raise RuntimeError(f"F5-Spanish did not produce expected audio: {raw_wav}")
+                LocalVoiceCloneTTS._normalize_to_wav(raw_wav, out_path)
+                actual_dur = probe_audio_duration(out_path)
+                results[item_id] = SynthesisResult(
+                    audio_path=out_path,
+                    duration_seconds=actual_dur,
+                    backend=self.name,
+                    word_timings=estimate_word_timings(text, actual_dur),
+                )
+            return results
+
+    def synthesize(
+        self,
+        text: str,
+        output_path: Path,
+        config: VoiceoverConfig,
+        *,
+        target_duration: float | None = None,
+    ) -> SynthesisResult:
+        batch = self.synthesize_batch([("single", text, output_path)], config)
+        return batch["single"]
+
+
 class VoiceoverSynthesizer:
     """High-level pluggable TTS facade with automatic fallback chain."""
 
     def __init__(self, *, offline_only: bool = False) -> None:
         self.offline_only = offline_only
         self.offline_backend = OfflineFFmpegTTS()
+        self.f5_spanish_backend = F5SpanishTTS()
         self.local_clone_backend = LocalVoiceCloneTTS()
         self.edge_backend = EdgeTTSBackend()
         self.elevenlabs_backend = ElevenLabsTTSBackend()
@@ -517,6 +794,7 @@ class VoiceoverSynthesizer:
     def _effective_provider(self, config: VoiceoverConfig) -> str:
         env_provider = os.environ.get("MUZSKA_VOICE_PROVIDER", "").strip().lower()
         if config.provider == "auto" and env_provider in {
+            "f5-spanish",
             "local-clone",
             "xtts",
             "edge-tts",
@@ -543,7 +821,11 @@ class VoiceoverSynthesizer:
             )
 
         candidates: list[TTSBackend] = []
-        if provider in {"local-clone", "xtts"} and self.local_clone_backend.is_available(
+        if provider == "f5-spanish" and self.f5_spanish_backend.is_available(
+            config.voice_ref, config.voice_ref_text
+        ):
+            candidates.append(self.f5_spanish_backend)
+        elif provider in {"local-clone", "xtts"} and self.local_clone_backend.is_available(
             config.voice_ref
         ):
             candidates.append(self.local_clone_backend)

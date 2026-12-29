@@ -22,11 +22,13 @@ from media_engine.ingestor import MediaIngestor
 from media_engine.models import MediaPipelineManifest
 from media_engine.renderer import VideoRenderer
 from media_engine.transcriber import ReferenceTranscriber
-from media_engine.tts import LocalVoiceCloneTTS
+from media_engine.tts import F5SpanishTTS, LocalVoiceCloneTTS
 
 
 def collect_tool_status() -> dict[str, dict[str, Any]]:
     """Inspect availability of all media-engine stack tools."""
+    f5_spanish = F5SpanishTTS()
+    f5_ref = f5_spanish.resolve_reference_wav()
     local_clone = LocalVoiceCloneTTS()
     local_refs = local_clone.resolve_reference_wavs()
     return {
@@ -56,6 +58,14 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
             "available": importlib.util.find_spec("edge_tts") is not None,
             "fallback": "offline-ffmpeg",
             "role": "Castilian Spanish neural TTS (es-ES-AlvaroNeural)",
+        },
+        "f5-spanish": {
+            "available": f5_spanish.is_available(),
+            "python": str(f5_spanish.python_bin),
+            "hasRefWav": f5_ref is not None,
+            "hasRefText": bool(f5_spanish.resolve_reference_text(f5_ref)),
+            "fallback": "local-clone / edge-tts / offline-ffmpeg",
+            "role": "Local zero-shot Castilian Spanish cloning (jpgallegoar/F5-Spanish)",
         },
         "local-clone": {
             "available": local_clone.is_available(),
@@ -164,6 +174,14 @@ def cmd_render(args: argparse.Namespace) -> int:
                 "voiceover": manifest.voiceover.model_copy(update={"voice_ref": args.voice_ref})
             }
         )
+    if args.voice_ref_text:
+        manifest = manifest.model_copy(
+            update={
+                "voiceover": manifest.voiceover.model_copy(
+                    update={"voice_ref_text": args.voice_ref_text}
+                )
+            }
+        )
     smoke = bool(args.smoke or manifest.smoke_mode)
     if args.output:
         output_path = Path(args.output).resolve()
@@ -239,14 +257,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_render.add_argument(
         "--voice-provider",
-        choices=["auto", "local-clone", "xtts", "edge-tts", "elevenlabs", "offline"],
+        choices=["auto", "f5-spanish", "local-clone", "xtts", "edge-tts", "elevenlabs", "offline"],
         default=None,
-        help="Override manifest voiceover provider (e.g. local-clone or xtts)",
+        help="Override manifest voiceover provider (e.g. f5-spanish, local-clone, or xtts)",
     )
     p_render.add_argument(
         "--voice-ref",
         default=None,
         help="Optional reference WAV path(s) (comma-separated) for local voice cloning",
+    )
+    p_render.add_argument(
+        "--voice-ref-text",
+        default=None,
+        help="Optional reference transcript text or .txt file path for f5-spanish",
     )
     p_render.set_defaults(func=cmd_render)
 

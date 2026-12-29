@@ -306,15 +306,10 @@ class VideoRenderer:
         )
         hyperframes = HyperFramesGenerator(work_dir / "overlays")
 
-        # For local-clone / xtts, load the XTTS-v2 model once in a batch to keep RAM low & fast.
+        # For f5-spanish / local-clone / xtts, load model once per batch to keep RAM low & fast.
         presynth_map: dict[int, SynthesisResult] = {}
         eff_provider = self.tts._effective_provider(manifest.voiceover)
-        if (
-            not smoke
-            and not self.tts.offline_only
-            and eff_provider in {"local-clone", "xtts"}
-            and self.tts.local_clone_backend.is_available(manifest.voiceover.voice_ref)
-        ):
+        if not smoke and not self.tts.offline_only:
             batch_items = [
                 (
                     f"s{idx:03d}",
@@ -323,9 +318,19 @@ class VideoRenderer:
                 )
                 for idx, scene in enumerate(scenes)
             ]
-            batch_res = self.tts.local_clone_backend.synthesize_batch(
-                batch_items, manifest.voiceover
-            )
+            batch_res: dict[str, SynthesisResult] = {}
+            if eff_provider == "f5-spanish" and self.tts.f5_spanish_backend.is_available(
+                manifest.voiceover.voice_ref, manifest.voiceover.voice_ref_text
+            ):
+                batch_res = self.tts.f5_spanish_backend.synthesize_batch(
+                    batch_items, manifest.voiceover
+                )
+            elif eff_provider in {"local-clone", "xtts"} and (
+                self.tts.local_clone_backend.is_available(manifest.voiceover.voice_ref)
+            ):
+                batch_res = self.tts.local_clone_backend.synthesize_batch(
+                    batch_items, manifest.voiceover
+                )
             for idx in range(len(scenes)):
                 key = f"s{idx:03d}"
                 if key in batch_res:

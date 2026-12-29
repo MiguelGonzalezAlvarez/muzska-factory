@@ -132,6 +132,7 @@ class VoiceoverConfig(CamelModel):
 
     provider: Literal[
         "auto",
+        "f5-spanish",
         "local-clone",
         "xtts",
         "edge-tts",
@@ -145,6 +146,12 @@ class VoiceoverConfig(CamelModel):
         default=None,
         validation_alias=AliasChoices(
             "voice_ref", "voiceRef", "reference_audio_path", "referenceAudioPath"
+        ),
+    )
+    voice_ref_text: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "voice_ref_text", "voiceRefText", "reference_text", "referenceText"
         ),
     )
     language: str = "es-ES"
