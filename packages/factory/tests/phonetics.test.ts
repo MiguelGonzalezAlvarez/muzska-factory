@@ -54,22 +54,29 @@ describe("Neutral Peninsular Spanish (es-ES) phoneticizer", () => {
 
   test("converts acronyms, percentages, years, and numbers into Spanish words", () => {
     const input =
-      "En 2018 la ITV del RNG con NPCs, DLC, 60 FPS, UX, IA y UI dio 100% de hype y un 0,05% de drop.";
+      "En 2018 la ITV del RNG con NPCs, un NPC, DLC, 60 FPS, UX, IA y UI dio 100% de hype, 200% de drama y un 0,05% de drop.";
     const out = toSpanishPhonetic(input);
     expect(out).toContain("dos mil dieciocho");
     expect(out).toContain("i-te-úve");
     expect(out).toContain("érre-ene-jé");
-    expect(out).toContain("enepesés");
+    expect(out).toContain("enepecés");
+    expect(out).toContain("un enepecé");
     expect(out).toContain("de-ele-cé");
     expect(out).toContain("sesenta efe-pe-éses");
     expect(out).toContain("u-équis");
     expect(out).toContain("i-á");
     expect(out).toContain("u-í");
     expect(out).toContain("cien por cien");
+    expect(out).toContain("doscientos por ciento");
     expect(out).toContain("cero coma cero cinco por ciento");
     expect(numberToSpanishWords(0)).toBe("cero");
     expect(numberToSpanishWords(29)).toBe("veintinueve");
     expect(numberToSpanishWords(48)).toBe("cuarenta y ocho");
+    expect(numberToSpanishWords(101)).toBe("ciento uno");
+    expect(numberToSpanishWords(200)).toBe("doscientos");
+    expect(numberToSpanishWords(300)).toBe("trescientos");
+    expect(numberToSpanishWords(542)).toBe("quinientos cuarenta y dos");
+    expect(numberToSpanishWords(999)).toBe("novecientos noventa y nueve");
   });
 
   test("adds intentional breathing pauses before comedic pivots", () => {

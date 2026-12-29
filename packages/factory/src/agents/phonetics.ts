@@ -59,8 +59,8 @@ const SINGLE_WORD_LOANWORDS: Array<[RegExp, string]> = [
 const ACRONYM_MAP: Array<[RegExp, string]> = [
   [/\bITV\b/g, "i-te-úve"],
   [/\bRNG\b/g, "érre-ene-jé"],
-  [/\bNPCs\b/g, "enepesés"],
-  [/\bNPC\b/g, "enepesé"],
+  [/\bNPCs\b/g, "enepecés"],
+  [/\bNPC\b/g, "enepecé"],
   [/\bDLCs\b/g, "de-ele-cés"],
   [/\bDLC\b/g, "de-ele-cé"],
   [/\bFPS\b/g, "efe-pe-éses"],
@@ -114,6 +114,18 @@ const TENS: Record<number, string> = {
   9: "noventa",
 };
 
+const HUNDREDS: Record<number, string> = {
+  1: "ciento",
+  2: "doscientos",
+  3: "trescientos",
+  4: "cuatrocientos",
+  5: "quinientos",
+  6: "seiscientos",
+  7: "setecientos",
+  8: "ochocientos",
+  9: "novecientos",
+};
+
 export function numberToSpanishWords(n: number): string {
   if (!Number.isInteger(n) || n < 0) {
     return String(n);
@@ -129,6 +141,12 @@ export function numberToSpanishWords(n: number): string {
   }
   if (n === 100) {
     return "cien";
+  }
+  if (n < 1000) {
+    const hundred = Math.floor(n / 100);
+    const rem = n % 100;
+    const hundredWord = HUNDREDS[hundred] ?? String(hundred * 100);
+    return rem === 0 ? hundredWord : `${hundredWord} ${numberToSpanishWords(rem)}`;
   }
   if (n >= 1900 && n <= 1999) {
     const rem = n - 1900;
@@ -184,8 +202,8 @@ function convertYearsAndNumbers(text: string): string {
     return `${numberToSpanishWords(intA)} coma ${decimalDigitsToSpanish(b)}`;
   });
 
-  // Standalone integers 0-99
-  out = out.replace(/\b(\d{1,2})\b/g, (match) => numberToSpanishWords(Number.parseInt(match, 10)));
+  // Standalone integers 0-999
+  out = out.replace(/\b(\d{1,3})\b/g, (match) => numberToSpanishWords(Number.parseInt(match, 10)));
 
   return out;
 }
