@@ -242,10 +242,22 @@ const ACT_DEFS = [
 
 const OVERLAY_CYCLE = [
   "title-card",
-  "sarcastic-popup",
+  "receipt-card",
+  "punchline-card",
   "chapter-banner",
-  "callback-meme",
-  "scorecard",
+  "vision-sidebar",
+  "none",
+] as const;
+
+const MUSIC_MOOD_CYCLE = [
+  "epic-brass",
+  "salsa-ironic",
+  "swing-jazz",
+  "chiptune-arcade",
+  "piano-melancholic",
+  "synth-funk",
+  "metal-roast",
+  "dead-air",
 ] as const;
 
 function buildSceneNarration(
@@ -356,6 +368,10 @@ export function buildTestScript(options: BuildScriptOptions = {}): ScriptDocumen
         ? "Dark Souls II gameplay"
         : `Dark Souls II ${UNIQUE_TOPICS[globalIdx % UNIQUE_TOPICS.length] ?? globalIdx}`;
 
+      const musicMood = spamVisualCues
+        ? "epic-brass"
+        : (MUSIC_MOOD_CYCLE[globalIdx % MUSIC_MOOD_CYCLE.length] ?? "epic-brass");
+
       scenes.push({
         sceneId: `act${def.actNumber}_scene${s + 1}`,
         actNumber: def.actNumber,
@@ -363,15 +379,18 @@ export function buildTestScript(options: BuildScriptOptions = {}): ScriptDocumen
         estimatedSeconds: secondsPerScene,
         wordCount: words,
         visualCue: includeOverlays
-          ? `Hard zoom-in 130% + B-roll cut for ${def.id} #${s + 1}`
+          ? `Clean cut + evidence cutaway for ${def.id} #${s + 1}`
           : "Static gameplay frame",
         hyperFrameOverlay: {
           type: overlayType,
           text: overlayText,
-          animation: overlayType === "none" ? "none" : "shake",
+          animation: overlayType === "none" ? "none" : "pop",
         },
         sfxCue,
         bRollQuery,
+        musicMood,
+        transitionIn: globalIdx === 24 ? "static-glitch" : "hard-cut",
+        visualEffect: "none",
         pacingNote: "Rapid comedic delivery",
       });
 

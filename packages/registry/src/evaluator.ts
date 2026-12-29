@@ -4,6 +4,7 @@ import {
   type EvalScorecard,
   EvalScorecardSchema,
   MIN_PRODUCTION_DURATION_SECONDS,
+  type MediaPipelineManifest,
   type MediaType,
   type MuzskaStyleDNA,
   type ScriptDocument,
@@ -27,6 +28,8 @@ export interface EvaluateScriptOptions {
   runId?: string;
   modelVersion?: string;
   styleDna?: MuzskaStyleDNA;
+  /** Optional rendered/planned MediaPipelineManifest for zero-subtitle and pause-preservation checks */
+  manifest?: MediaPipelineManifest;
   minDurationSeconds?: number;
   minWordCount?: number;
   maxVisualCueIntervalSeconds?: number;
@@ -120,6 +123,8 @@ const SARCASM_AND_IRONY_MARKERS = [
   "vender humo",
 ];
 
+const FALSIFIED_OPENING_CRUTCHES = ["muy buenas, rusos", "¡muy buenas, rusos!"];
+
 const HYPERBOLE_AND_CASTILIAN_PUNCH = [
   "arrancarse los ojos",
   "cuchara oxidada",
@@ -135,7 +140,6 @@ const HYPERBOLE_AND_CASTILIAN_PUNCH = [
   "infumable",
   "bodrio",
   "coñazo",
-  "muy buenas, rusos",
   "poniendo a parir",
   "pasillo gris",
   "pulgares anestesiados",
@@ -468,19 +472,36 @@ function scoreStructuralFidelity(
   };
 }
 
+interface VisualEditingMetrics {
+  dimension: EvalDimensionScore;
+  visualCueCount: number;
+  cartoonBloatCount: number;
+  cartoonBloatDetails: string[];
+}
+
 function scoreVisualCueDensity(
   scenes: ScriptScene[],
   totalEstimatedSeconds: number,
   maxIntervalSeconds: number,
-): { dimension: EvalDimensionScore; visualCueCount: number } {
+): VisualEditingMetrics {
   const notes: string[] = [];
 
   let visualCueCount = 0;
   let hyperFrameCount = 0;
+  let receiptCardCount = 0;
+  let punchlineCardCount = 0;
+  let visionSidebarCount = 0;
+  let hardOrCleanCutCount = 0;
+  let staticGlitchCount = 0;
+  let smpteCutCount = 0;
+  let explosionCount = 0;
+  let rageRedCount = 0;
+
   const overlayTypes = new Set<string>();
   const uniqueOverlayTexts = new Set<string>();
   const distinctSfx = new Set<string>();
   const distinctBRoll = new Set<string>();
+  const distinctMusicMoods = new Set<string>();
 
   for (const scene of scenes) {
     if (scene.visualCue.trim().length > 0) {
@@ -492,9 +513,35 @@ function scoreVisualCueDensity(
     if (scene.bRollQuery.trim().length > 0) {
       distinctBRoll.add(normalizeForSearch(scene.bRollQuery));
     }
+    if (scene.musicMood && scene.musicMood.trim().length > 0) {
+      distinctMusicMoods.add(normalizeForSearch(scene.musicMood));
+    }
+
+    const transition = scene.transitionIn ?? "hard-cut";
+    if (transition === "hard-cut" || transition === "zoom-cut") {
+      hardOrCleanCutCount += 1;
+    } else if (transition === "static-glitch") {
+      staticGlitchCount += 1;
+    } else if (transition === "smpte-cut") {
+      smpteCutCount += 1;
+    }
+
+    if (scene.visualEffect === "explosion") {
+      explosionCount += 1;
+    } else if (scene.visualEffect === "rage-red") {
+      rageRedCount += 1;
+    }
+
     if (scene.hyperFrameOverlay.type !== "none") {
       hyperFrameCount += 1;
       overlayTypes.add(scene.hyperFrameOverlay.type);
+      if (scene.hyperFrameOverlay.type === "receipt-card") {
+        receiptCardCount += 1;
+      } else if (scene.hyperFrameOverlay.type === "punchline-card") {
+        punchlineCardCount += 1;
+      } else if (scene.hyperFrameOverlay.type === "vision-sidebar") {
+        visionSidebarCount += 1;
+      }
       const overlayText = normalizeForSearch(scene.hyperFrameOverlay.text);
       if (overlayText.length > 0) {
         uniqueOverlayTexts.add(overlayText);
@@ -521,13 +568,38 @@ function scoreVisualCueDensity(
   }
 
   const overlayRatio = scenes.length > 0 ? hyperFrameCount / scenes.length : 0;
-  const overlayCoverageScore = clamp01(overlayRatio / 0.5);
+  // Clean raw gameplay (`none`) is authentic Muzska89 grammar; >= 30% overlays is healthy
+  const overlayCoverageScore = clamp01(overlayRatio / 0.3);
   const varietyScore = clamp01(overlayTypes.size / 3);
 
   const overlayTextUniqueness = hyperFrameCount > 0 ? uniqueOverlayTexts.size / hyperFrameCount : 0;
   const overlayTextScore = clamp01(overlayTextUniqueness / 0.8);
   const sfxDiversityScore = clamp01(distinctSfx.size / 4);
   const bRollDiversityScore = clamp01(distinctBRoll.size / 6);
+
+  // Empirical n=20 Muzska89 editing authenticity sub-score
+  const hardCutRatio = scenes.length > 0 ? hardOrCleanCutCount / scenes.length : 0;
+  const hardCutDominanceScore = clamp01(hardCutRatio / 0.75);
+  const receiptScore = receiptCardCount >= 1 ? 1.0 : 0.0;
+  const punchlineScore = punchlineCardCount >= 1 ? 1.0 : 0.0;
+  const musicWhiplashScore = clamp01(distinctMusicMoods.size / 4);
+  const glitchDisciplineScore =
+    staticGlitchCount <= 2 ? 1.0 : clamp01(1.0 - (staticGlitchCount - 2) * 0.25);
+
+  const cartoonBloatCount = smpteCutCount + explosionCount + rageRedCount;
+  const cartoonBloatDetails: string[] = [];
+  if (smpteCutCount > 0) cartoonBloatDetails.push(`smpte-cut (x${smpteCutCount})`);
+  if (explosionCount > 0) cartoonBloatDetails.push(`explosion (x${explosionCount})`);
+  if (rageRedCount > 0) cartoonBloatDetails.push(`rage-red (x${rageRedCount})`);
+
+  const authenticEditingScore = clamp01(
+    hardCutDominanceScore * 0.25 +
+      receiptScore * 0.25 +
+      punchlineScore * 0.2 +
+      musicWhiplashScore * 0.2 +
+      glitchDisciplineScore * 0.1 -
+      cartoonBloatCount * 0.15,
+  );
 
   if (hyperFrameCount > 0 && overlayTextUniqueness < 0.8) {
     notes.push(
@@ -540,20 +612,42 @@ function scoreVisualCueDensity(
   if (distinctBRoll.size < 6) {
     notes.push(`Low bRollQuery diversity: ${distinctBRoll.size} distinct queries (target >= 6).`);
   }
+  if (receiptCardCount === 0) {
+    notes.push("Missing receipt-card evidence cutaways (present in 19/20 real Muzska89 videos).");
+  }
+  if (punchlineCardCount === 0) {
+    notes.push("Missing full-screen black punchline-card beats.");
+  }
+  if (distinctMusicMoods.size < 4) {
+    notes.push(
+      `Low musicMood genre whiplash: ${distinctMusicMoods.size} distinct mood(s) (target >= 4, 20/20 real videos).`,
+    );
+  }
+  if (staticGlitchCount > 2) {
+    notes.push(
+      `Excessive static-glitch dividers: ${staticGlitchCount} (empirical max <= 1-2 per video).`,
+    );
+  }
+  if (cartoonBloatCount > 0) {
+    notes.push(
+      `Detected 0/20 cartoon-VFX bloat (${cartoonBloatCount}): ${cartoonBloatDetails.join(", ")}.`,
+    );
+  }
 
   const score = round4(
     clamp01(
-      intervalScore * 0.45 +
-        overlayCoverageScore * 0.15 +
+      intervalScore * 0.35 +
+        overlayCoverageScore * 0.1 +
         varietyScore * 0.1 +
-        overlayTextScore * 0.1 +
-        sfxDiversityScore * 0.1 +
-        bRollDiversityScore * 0.1,
+        overlayTextScore * 0.08 +
+        sfxDiversityScore * 0.07 +
+        bRollDiversityScore * 0.05 +
+        authenticEditingScore * 0.25,
     ),
   );
 
   notes.push(
-    `HyperFrames overlays: ${hyperFrameCount}/${scenes.length} scenes (${overlayTypes.size} types, ${uniqueOverlayTexts.size} unique texts); SFX=${distinctSfx.size}, B-roll=${distinctBRoll.size}.`,
+    `HyperFrames: ${hyperFrameCount}/${scenes.length} (${overlayTypes.size} types, receipts=${receiptCardCount}, punchlines=${punchlineCardCount}, vision=${visionSidebarCount}); hardCuts=${Math.round(hardCutRatio * 100)}%; musicMoods=${distinctMusicMoods.size}; SFX=${distinctSfx.size}; B-roll=${distinctBRoll.size}.`,
   );
 
   return {
@@ -563,6 +657,8 @@ function scoreVisualCueDensity(
       notes,
     },
     visualCueCount,
+    cartoonBloatCount,
+    cartoonBloatDetails,
   };
 }
 
@@ -570,6 +666,9 @@ function scoreAntiSlop(
   fullNarration: string,
   repetition: RepetitionStats,
   mediaType: MediaType,
+  cartoonBloatCount: number,
+  cartoonBloatDetails: string[],
+  manifest?: MediaPipelineManifest,
   styleDna?: MuzskaStyleDNA,
 ): { dimension: EvalDimensionScore; failures: string[] } {
   const normalized = normalizeForSearch(fullNarration);
@@ -588,6 +687,14 @@ function scoreAntiSlop(
     if (hits > 0) {
       clicheHits += hits;
       matchedCliches.push(`"${cliche}" (x${hits})`);
+    }
+  }
+
+  let openingCrutchHits = 0;
+  for (const crutch of FALSIFIED_OPENING_CRUTCHES) {
+    const hits = countPatternMatches(normalized, [crutch]);
+    if (hits > 0) {
+      openingCrutchHits = Math.max(openingCrutchHits, hits);
     }
   }
 
@@ -632,12 +739,49 @@ function scoreAntiSlop(
   const failures: string[] = [];
   let penalty =
     clicheHits * 0.2 +
+    openingCrutchHits * 0.25 +
     disambiguationHits * 0.35 +
     encyclopedicHits * 0.25 +
-    mediaTypeLeakCount * 0.15;
+    mediaTypeLeakCount * 0.15 +
+    cartoonBloatCount * 0.12;
 
   if (matchedCliches.length > 0) {
     notes.push(`Detected ${clicheHits} AI slop cliché(s): ${matchedCliches.join(", ")}.`);
+  }
+  if (openingCrutchHits > 0) {
+    notes.push(
+      `Detected falsified 0/20 opening crutch "muy buenas, rusos" (x${openingCrutchHits}); use varied Muzska89 hooks instead.`,
+    );
+  }
+  if (cartoonBloatCount > 0) {
+    notes.push(
+      `Anti-cartoon-bloat penalty (${cartoonBloatCount} hits): ${cartoonBloatDetails.join(", ")}.`,
+    );
+    if (cartoonBloatCount >= 3) {
+      failures.push(
+        `Anti-cartoon-bloat hard gate failed: ${cartoonBloatCount} forbidden 0/20 VFX/transitions (${cartoonBloatDetails.join(", ")}).`,
+      );
+    }
+  }
+  if (manifest) {
+    if (manifest.captions.enabled || manifest.captions.burnIn) {
+      penalty += 0.3;
+      notes.push(
+        "Manifest violates 0/20 zero-subtitle rule: Spanish VO captions/burnIn must be disabled.",
+      );
+      failures.push(
+        "Manifest hard gate failed: burned-in Spanish VO subtitles enabled (0/20 real Muzska89 videos).",
+      );
+    }
+    if (manifest.voiceover.removePauses && manifest.voiceover.maxPauseMs < 1000) {
+      penalty += 0.2;
+      notes.push(
+        `Manifest maxPauseMs=${manifest.voiceover.maxPauseMs}ms < 1000ms crushes real Muzska89 0.6-4.3s comedic dead-air beats.`,
+      );
+      failures.push(
+        `Manifest hard gate failed: maxPauseMs (${manifest.voiceover.maxPauseMs}ms) < 1000ms destroys comedic dead-air beats.`,
+      );
+    }
   }
   if (matchedDisambiguation.length > 0) {
     notes.push(
@@ -758,7 +902,15 @@ export function evaluateScript(
     script.totalEstimatedSeconds,
     maxVisualCueIntervalSeconds,
   );
-  const antiSlopResult = scoreAntiSlop(fullNarration, repetition, script.mediaType, styleDna);
+  const antiSlopResult = scoreAntiSlop(
+    fullNarration,
+    repetition,
+    script.mediaType,
+    visualResult.cartoonBloatCount,
+    visualResult.cartoonBloatDetails,
+    options.manifest,
+    styleDna,
+  );
   hardGateFailures.push(...antiSlopResult.failures);
 
   const compositeScore = round4(
