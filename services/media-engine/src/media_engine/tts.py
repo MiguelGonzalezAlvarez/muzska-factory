@@ -639,7 +639,8 @@ class F5SpanishTTS:
         self.ref_wav = ref_wav or os.environ.get("MUZSKA_VOICE_REF_WAV")
         self.ref_text = ref_text or os.environ.get("MUZSKA_VOICE_REF_TEXT")
         self.speed = speed
-        self.nfe_step = nfe_step
+        env_nfe = os.environ.get("MUZSKA_F5_NFE_STEP")
+        self.nfe_step = int(env_nfe) if env_nfe else nfe_step
         self.cfg_strength = cfg_strength
         self.pause_seconds = pause_seconds
 
@@ -740,13 +741,17 @@ class F5SpanishTTS:
                 ),
                 encoding="utf-8",
             )
+            env_timeout = os.environ.get("MUZSKA_F5_TIMEOUT_SECONDS")
+            effective_timeout = (
+                int(env_timeout) if env_timeout else max(timeout, 900 * len(items))
+            )
             with _LOCAL_CLONE_LOCK:
                 res = subprocess.run(
                     [str(self.python_bin), "-c", _F5_BATCH_SCRIPT, str(job_json)],
                     capture_output=True,
                     text=True,
                     check=False,
-                    timeout=timeout,
+                    timeout=effective_timeout,
                 )
             if res.returncode != 0:
                 raise RuntimeError(
