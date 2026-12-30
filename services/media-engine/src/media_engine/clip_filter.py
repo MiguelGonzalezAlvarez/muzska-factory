@@ -180,6 +180,7 @@ def detect_split_screen(
         split_hits = 0
         max_seams = 0
         ocr_hits: list[str] = []
+        gray_samples: list[list[int]] = []
         for frame_path in frames:
             with Image.open(frame_path) as img:
                 is_split, seams = detect_split_screen_image(img)
@@ -187,6 +188,21 @@ def detect_split_screen(
                 if is_split:
                     split_hits += 1
                 ocr_hits.extend(_scan_corners_with_optional_paddleocr(img))
+                small = img.convert("L").resize((96, 54))
+                gray_samples.append(list(small.getdata()))
+
+        # Reject static-image YouTube SFX/OST slideshows (zero real motion across frames).
+        if len(gray_samples) >= 2:
+            deltas: list[float] = []
+            for a, b in zip(gray_samples, gray_samples[1:], strict=False):
+                mad = sum(abs(x - y) for x, y in zip(a, b, strict=True)) / max(1, len(a))
+                deltas.append(mad)
+            if deltas and max(deltas) < 1.8:
+                return ClipQualityResult(
+                    accepted=False,
+                    reason=f"static-slideshow:mad={max(deltas):.2f}",
+                    vertical_seam_count=max_seams,
+                )
 
         if split_hits >= max(1, len(frames) // 2 + (len(frames) % 2)):
             return ClipQualityResult(

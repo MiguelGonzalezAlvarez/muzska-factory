@@ -260,11 +260,10 @@ class ClipEditor:
             )
             # Rotate across distinct pool clips on consecutive beats so every cut pops visually.
             src = self._resolve_source(pseudo_scene)
-            if pool_len > 1 and b_idx > 0 and src is not None:
-                prev_name = used_sources[-1].split("@")[0] if used_sources else ""
-                if src.name == prev_name:
-                    cur_idx = self.footage_pool.index(src) if src in self.footage_pool else 0
-                    src = self.footage_pool[(cur_idx + b_idx) % pool_len]
+            if pool_len > 1 and src is not None:
+                base_idx = self.footage_pool.index(src) if src in self.footage_pool else 0
+                scene_salt = int(hashlib.sha256(scene.scene_id.encode()).hexdigest()[:4], 16)
+                src = self.footage_pool[(base_idx + scene_salt + b_idx) % pool_len]
             if src is None or not src.exists():
                 continue
             src_dur = _probe_video_duration(src)
@@ -399,31 +398,78 @@ class ClipEditor:
             timeout=15,
         )
         has_audio = "audio" in probe.stdout.lower()
-        cmd = [
-            self.ffmpeg_bin,
-            "-y",
-            "-ss",
-            f"{start_seconds:.3f}",
-            "-stream_loop",
-            "-1",
-            "-i",
-            str(source),
-            "-t",
-            f"{duration_seconds:.3f}",
-            "-vf",
-            vf,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-        ]
         if has_audio:
-            cmd.extend(["-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k"])
+            cmd = [
+                self.ffmpeg_bin,
+                "-y",
+                "-ss",
+                f"{start_seconds:.3f}",
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(source),
+                "-t",
+                f"{duration_seconds:.3f}",
+                "-vf",
+                vf,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-video_track_timescale",
+                "30000",
+                "-c:a",
+                "aac",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-b:a",
+                "128k",
+                str(output_path),
+            ]
         else:
-            cmd.append("-an")
-        cmd.append(str(output_path))
+            cmd = [
+                self.ffmpeg_bin,
+                "-y",
+                "-ss",
+                f"{start_seconds:.3f}",
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(source),
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=44100:cl=stereo",
+                "-t",
+                f"{duration_seconds:.3f}",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-vf",
+                vf,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-video_track_timescale",
+                "30000",
+                "-c:a",
+                "aac",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-b:a",
+                "128k",
+                str(output_path),
+            ]
         res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
         if res.returncode != 0:
             raise RuntimeError(f"Clip cutting failed for {source}: {res.stderr.strip()}")
