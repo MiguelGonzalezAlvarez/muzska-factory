@@ -230,7 +230,13 @@ class VideoRenderer:
         if smoke or not self.fetch_broll:
             return []
 
-        queries = [s.b_roll_query for s in scenes if s.b_roll_query.strip()]
+        queries: list[str] = []
+        for s in scenes:
+            if s.b_roll_query.strip():
+                queries.append(s.b_roll_query.strip())
+            for beat in s.shot_beats[:2]:
+                if beat.query.strip():
+                    queries.append(beat.query.strip())
         if not queries:
             return []
 
@@ -244,7 +250,7 @@ class VideoRenderer:
             )
         cache_dir.mkdir(parents=True, exist_ok=True)
         ingestor = MediaIngestor(cache_dir, rate_limit_seconds=0.2)
-        return ingestor.search_broll_batch(queries, max_unique_queries=5, per_query_timeout=40)
+        return ingestor.search_broll_batch(queries, max_unique_queries=8, per_query_timeout=75)
 
     def _render_single_scene(
         self,
@@ -298,10 +304,23 @@ class VideoRenderer:
             scene_dur = max(0.5, pause_res.edited_duration)
             pause_backend = pause_res.backend
 
-        # Mix procedural SFX stinger if scene defines sfx_cue.
-        if scene.sfx_cue and scene.sfx_cue.strip().lower() not in {"none", ""}:
+        # Mix procedural SFX ONLY on authentic punctuation cues (avoid robotic whoosh/rimshot spam
+        # on every cut — real Muzska89 relies on clean hard cuts + game audio + music switches).
+        _REAL_SFX_WHITELIST = {
+            "censor-beep",
+            "static-zap",
+            "record-scratch",
+            "metal-clang",
+            "explosion",
+            "flash-boom",
+            "bass-drop",
+            "violin-sad",
+            "vine-boom",
+        }
+        cue_norm = (scene.sfx_cue or "").strip().lower()
+        if cue_norm in _REAL_SFX_WHITELIST:
             sfx_wav = work_dir / f"sfx_{idx:03d}_{scene.scene_id}.wav"
-            synthesize_sfx_cue(scene.sfx_cue, sfx_wav)
+            synthesize_sfx_cue(cue_norm, sfx_wav)
             mixed_wav = work_dir / f"vo_sfx_{idx:03d}_{scene.scene_id}.wav"
             final_wav = self._mix_scene_sfx(final_wav, sfx_wav, mixed_wav)
 
@@ -339,6 +358,14 @@ class VideoRenderer:
             resolution=manifest.resolution,
             fps=manifest.fps,
         )
+
+        # Blend real diegetic gameplay audio (-20 dB ducked under VO) so footage feels alive,
+        # matching real Muzska89 videos instead of sterile muted B-roll.
+        if segment.has_diegetic_audio and not segment.is_synthetic and not smoke:
+            diegetic_mixed = work_dir / f"vo_game_{idx:03d}_{scene.scene_id}.wav"
+            final_wav = self._mix_diegetic_game_audio(
+                final_wav, segment.clip_path, diegetic_mixed, game_volume_db=-19.0
+            )
 
         composited_scene = segment.clip_path
 
@@ -1403,6 +1430,46 @@ class VideoRenderer:
         if res.returncode != 0:
             raise RuntimeError(f"FFmpeg concat failed: {res.stderr.strip()}")
 
+    def _mix_diegetic_game_audio(
+        self,
+        voice_wav: Path,
+        video_with_audio: Path,
+        output_wav: Path,
+        *,
+        game_volume_db: float = -19.0,
+    ) -> Path:
+        """Mix real gameplay audio under narration with fast sidechain ducking."""
+        filter_complex = (
+            f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+            f"highpass=f=70,volume={game_volume_db:.1f}dB[game];"
+            f"[0:a]asplit=2[vo_main][vo_sc];"
+            f"[game][vo_sc]sidechaincompress=threshold=0.025:ratio=5.0:attack=20:release=220[ducked];"
+            f"[vo_main][ducked]amix=inputs=2:duration=first:normalize=0[aout]"
+        )
+        cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i",
+            str(voice_wav),
+            "-i",
+            str(video_with_audio),
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[aout]",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            str(output_wav),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+        if res.returncode != 0 or not output_wav.exists():
+            return voice_wav
+        return output_wav
+
     def _mix_background_music(
         self,
         voice_wav: Path,
@@ -1413,12 +1480,13 @@ class VideoRenderer:
         ducking_ratio: float,
     ) -> None:
         vo_dur = probe_audio_duration(voice_wav)
-        bg_chain = build_bgm_stereo_filter(music_volume_db, vo_dur)
+        effective_vol = min(-11.0, music_volume_db + 4.0)
+        bg_chain = build_bgm_stereo_filter(effective_vol, vo_dur)
         filter_complex = (
             f"[1:a]{bg_chain}[bg];"
             f"[0:a]asplit=2[vo_main][vo_sc];"
-            f"[bg][vo_sc]sidechaincompress=threshold=0.03:ratio={ducking_ratio:.1f}:"
-            f"attack=25:release=250[ducked];"
+            f"[bg][vo_sc]sidechaincompress=threshold=0.025:ratio={max(ducking_ratio, 5.5):.1f}:"
+            f"attack=20:release=180[ducked];"
             f"[vo_main][ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
         )
         cmd = [

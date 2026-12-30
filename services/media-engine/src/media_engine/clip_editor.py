@@ -14,7 +14,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from media_engine.models import Resolution, SceneSpec
 
@@ -30,6 +30,7 @@ class SelectedSegment:
     duration_seconds: float
     selection_reason: str
     is_synthetic: bool = False
+    has_diegetic_audio: bool = False
 
 
 def _probe_video_duration(video_path: Path) -> float:
@@ -116,24 +117,8 @@ def _render_backdrop_still(
         fill=(*accent_rgb, 28),
     )
 
-    # Subtle framing bar & scene B-roll cue tag in bottom-left safe area (above captions)
+    # Subtle framing bar (no debug text overlays)
     draw.rectangle([0, 0, cw, max(6, int(ch * 0.008))], fill=(*accent_rgb, 140))
-    cue_text = (scene.b_roll_query or scene.visual_cue or scene.act).strip().upper()[:56]
-    if cue_text:
-        font = ImageFont.load_default()
-        for candidate in (
-            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        ):
-            if Path(candidate).exists():
-                font = ImageFont.truetype(candidate, size=max(16, int(cw * 0.011)))
-                break
-        draw.text(
-            (int(cw * 0.08), int(ch * 0.10)),
-            f"CAM // {cue_text}",
-            font=font,
-            fill=(255, 255, 255, 95),
-        )
 
     final_img = Image.alpha_composite(canvas, overlay).convert("RGB")
     final_img.save(out_png, format="PNG")
@@ -167,8 +152,11 @@ class ClipEditor:
         width, height = resolution.dimensions
         out_path = self.work_dir / f"clip_{scene.scene_id}.mp4"
 
-        # Fast-cut multi-shot assembly when `scene.shot_beats` is populated (target 8-16 CPM!).
-        if scene.shot_beats and len(scene.shot_beats) >= 2 and self.footage_pool:
+        # Fast-cut multi-shot assembly when `scene.shot_beats` is populated OR when a real-footage
+        # scene is > 8s (auto-split into 3.5-4.5s distinct cuts to hit Muzska89's 8-16 CPM!).
+        if self.footage_pool and (
+            (scene.shot_beats and len(scene.shot_beats) >= 2) or target_duration > 8.0
+        ):
             assembled = self._render_shot_beats(
                 scene,
                 out_path,
@@ -185,7 +173,7 @@ class ClipEditor:
         if source is not None and source.exists():
             src_dur = _probe_video_duration(source)
             start_sec = self._choose_start_offset(scene, src_dur, target_duration)
-            self._cut_source_clip(
+            has_aud = self._cut_source_clip(
                 source,
                 out_path,
                 start_seconds=start_sec,
@@ -202,6 +190,7 @@ class ClipEditor:
                 duration_seconds=target_duration,
                 selection_reason=f"matched:{source.name}@{start_sec:.1f}s",
                 is_synthetic=False,
+                has_diegetic_audio=has_aud,
             )
 
         # Fallback: generate a dynamic animated moody backdrop (never a static black void).
@@ -235,15 +224,33 @@ class ClipEditor:
         fps: int,
     ) -> SelectedSegment | None:
         """Cut and concatenate distinct 3-5s sub-shots for `scene.shot_beats` (8-16 CPM)."""
-        total_beat_dur = sum(b.duration_seconds for b in scene.shot_beats)
+        from media_engine.models import ShotBeat
+
+        beats = list(scene.shot_beats)
+        if len(beats) < 2:
+            # Auto-slice longer scenes into 3.8s distinct shots across the footage pool.
+            n_cuts = max(2, min(7, int(round(target_duration / 3.8))))
+            per_dur = target_duration / n_cuts
+            beats = [
+                ShotBeat(
+                    query=scene.b_roll_query or scene.visual_cue or scene.scene_id,
+                    duration_seconds=per_dur,
+                    purpose=f"auto_cut_{i}",
+                )
+                for i in range(n_cuts)
+            ]
+
+        total_beat_dur = sum(b.duration_seconds for b in beats)
         if total_beat_dur <= 0:
             return None
         scale_ratio = target_duration / total_beat_dur
         beat_clips: list[Path] = []
         used_sources: list[str] = []
+        any_audio = False
+        pool_len = len(self.footage_pool)
 
-        for b_idx, beat in enumerate(scene.shot_beats):
-            beat_dur = max(0.6, beat.duration_seconds * scale_ratio)
+        for b_idx, beat in enumerate(beats):
+            beat_dur = max(0.8, beat.duration_seconds * scale_ratio)
             pseudo_scene = scene.model_copy(
                 update={
                     "scene_id": f"{scene.scene_id}_b{b_idx:02d}",
@@ -251,13 +258,19 @@ class ClipEditor:
                     "visual_cue": beat.purpose or beat.query,
                 }
             )
+            # Rotate across distinct pool clips on consecutive beats so every cut pops visually.
             src = self._resolve_source(pseudo_scene)
+            if pool_len > 1 and b_idx > 0 and src is not None:
+                prev_name = used_sources[-1].split("@")[0] if used_sources else ""
+                if src.name == prev_name:
+                    cur_idx = self.footage_pool.index(src) if src in self.footage_pool else 0
+                    src = self.footage_pool[(cur_idx + b_idx) % pool_len]
             if src is None or not src.exists():
                 continue
             src_dur = _probe_video_duration(src)
             start_sec = self._choose_start_offset(pseudo_scene, src_dur, beat_dur)
             beat_out = self.work_dir / f"beat_{scene.scene_id}_{b_idx:02d}.mp4"
-            self._cut_source_clip(
+            has_aud = self._cut_source_clip(
                 src,
                 beat_out,
                 start_seconds=start_sec,
@@ -269,6 +282,7 @@ class ClipEditor:
             if beat_out.exists():
                 beat_clips.append(beat_out)
                 used_sources.append(f"{src.name}@{start_sec:.1f}s")
+                any_audio = any_audio or has_aud
 
         if not beat_clips:
             return None
@@ -311,6 +325,7 @@ class ClipEditor:
             duration_seconds=target_duration,
             selection_reason=f"shot-beats({len(beat_clips)}):{','.join(used_sources[:3])}",
             is_synthetic=False,
+            has_diegetic_audio=any_audio,
         )
 
     def _resolve_source(self, scene: SceneSpec) -> Path | None:
@@ -358,11 +373,32 @@ class ClipEditor:
         width: int,
         height: int,
         fps: int,
-    ) -> None:
+    ) -> bool:
+        """Cut normalized video + preserve diegetic gameplay audio track when present."""
         vf = (
             f"scale={width}:{height}:force_original_aspect_ratio=increase,"
             f"crop={width}:{height},fps={fps},format=yuv420p"
         )
+        # Check if source has an audio stream so concat keeps uniform streams across beats.
+        probe = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(source),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        has_audio = "audio" in probe.stdout.lower()
         cmd = [
             self.ffmpeg_bin,
             "-y",
@@ -374,7 +410,6 @@ class ClipEditor:
             str(source),
             "-t",
             f"{duration_seconds:.3f}",
-            "-an",
             "-vf",
             vf,
             "-c:v",
@@ -383,11 +418,16 @@ class ClipEditor:
             "veryfast",
             "-crf",
             "23",
-            str(output_path),
         ]
+        if has_audio:
+            cmd.extend(["-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k"])
+        else:
+            cmd.append("-an")
+        cmd.append(str(output_path))
         res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
         if res.returncode != 0:
             raise RuntimeError(f"Clip cutting failed for {source}: {res.stderr.strip()}")
+        return has_audio
 
     def _render_stylized_backdrop(
         self,
