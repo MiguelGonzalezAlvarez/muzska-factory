@@ -509,9 +509,20 @@ class LocalVoiceCloneTTS:
         return batch["single"]
 
 
+_SPOKEN_BEEP_RE = re.compile(r"(?:\[\s*beep\s*\]|\(\s*beep\s*\)|\bbeep\b)", re.IGNORECASE)
+
+
+def strip_spoken_beep(text: str) -> str:
+    """Remove literal `BEEP` / `[BEEP]` tokens so TTS never speaks the word 'beep'."""
+    cleaned = _SPOKEN_BEEP_RE.sub("", text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned
+
+
 def sanitize_f5_text(text: str) -> str:
     """Normalize Spanish text for F5-TTS to avoid inverted-punctuation tokenization glitches."""
-    cleaned = text.replace("¡", "").replace("¿", "")
+    cleaned = strip_spoken_beep(text)
+    cleaned = cleaned.replace("¡", "").replace("¿", "")
     cleaned = cleaned.replace("…", ", ").replace("...", ", ")
     cleaned = cleaned.replace("“", '"').replace("”", '"').replace("«", '"').replace("»", '"')
     cleaned = cleaned.replace('"', "")
@@ -646,6 +657,23 @@ class F5SpanishTTS:
         self.nfe_step = int(env_nfe) if env_nfe else nfe_step
         self.cfg_strength = cfg_strength
         self.pause_seconds = pause_seconds
+
+    def resolve_reference_for_emotion(
+        self,
+        emotion_ref: str | None = None,
+        override_ref: str | None = None,
+    ) -> tuple[Path | None, str | None]:
+        """Resolve `ref_<emotion>.wav` + `.txt` in `ref_dir`, falling back to default ref."""
+        if emotion_ref and self.ref_dir.is_dir():
+            emo = emotion_ref.strip().lower()
+            emo_wav = self.ref_dir / f"ref_{emo}.wav"
+            if emo_wav.is_file():
+                emo_txt = self.resolve_reference_text(emo_wav)
+                if emo_txt:
+                    return (emo_wav, emo_txt)
+        default_wav = self.resolve_reference_wav(override_ref)
+        default_txt = self.resolve_reference_text(default_wav)
+        return (default_wav, default_txt)
 
     def resolve_reference_wav(self, override_ref: str | None = None) -> Path | None:
         """Resolve a single clean Spanish reference WAV path."""
@@ -838,10 +866,11 @@ class VoiceoverSynthesizer:
         target_duration: float | None = None,
     ) -> SynthesisResult:
         """Synthesize narration text using the configured provider with safe fallback."""
+        safe_text = strip_spoken_beep(text) or text
         provider = self._effective_provider(config)
         if self.offline_only or provider in {"offline", "fallback"}:
             return self.offline_backend.synthesize(
-                text, output_path, config, target_duration=target_duration
+                safe_text, output_path, config, target_duration=target_duration
             )
 
         candidates: list[TTSBackend] = []
@@ -872,11 +901,11 @@ class VoiceoverSynthesizer:
         for backend in candidates:
             try:
                 return backend.synthesize(
-                    text, output_path, config, target_duration=target_duration
+                    safe_text, output_path, config, target_duration=target_duration
                 )
             except Exception:
                 continue
 
         return self.offline_backend.synthesize(
-            text, output_path, config, target_duration=target_duration
+            safe_text, output_path, config, target_duration=target_duration
         )

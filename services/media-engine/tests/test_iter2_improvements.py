@@ -103,22 +103,24 @@ def test_med2_2_persistent_broll_cache_and_parallel_batch(tmp_path: Path, monkey
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=payload + "\n", stderr="")
 
     ingestor = MediaIngestor(cache_dir, rate_limit_seconds=0.0)
-    with patch("subprocess.run", side_effect=fake_run) as mock_run:
+    with patch("media_engine.ingestor.subprocess.run", side_effect=fake_run) as mock_run:
         first = ingestor.search_broll_batch(
             ["the witcher tv series", "the witcher netflix trailer"],
             max_workers=3,
         )
         assert len(first) == 2
-        assert mock_run.call_count == 1
-        assert "--download-sections" in mock_run.call_args.args[0]
+        yt_calls_first = [c for c in mock_run.call_args_list if "yt-dlp" in str(c.args[0][0])]
+        assert len(yt_calls_first) == 1
+        assert "--download-sections" in yt_calls_first[0].args[0]
 
-        # Second call reuses both cached clips with zero yt-dlp invocations.
+        # Second call reuses both cached clips with zero additional yt-dlp invocations.
         second = ingestor.search_broll_batch(
             ["the witcher tv series", "the witcher netflix trailer"],
             max_workers=3,
         )
         assert second == first
-        assert mock_run.call_count == 1
+        yt_calls_second = [c for c in mock_run.call_args_list if "yt-dlp" in str(c.args[0][0])]
+        assert len(yt_calls_second) == 1
 
     # Renderer defaults to MUZSKA_BROLL_CACHE_DIR when broll_cache_dir is None.
     renderer = VideoRenderer(offline_tts=True, fetch_broll=True)

@@ -166,6 +166,20 @@ class ClipEditor:
         """Select the best matching footage for a scene and cut/render a normalized clip."""
         width, height = resolution.dimensions
         out_path = self.work_dir / f"clip_{scene.scene_id}.mp4"
+
+        # Fast-cut multi-shot assembly when `scene.shot_beats` is populated (target 8-16 CPM!).
+        if scene.shot_beats and len(scene.shot_beats) >= 2 and self.footage_pool:
+            assembled = self._render_shot_beats(
+                scene,
+                out_path,
+                target_duration=target_duration,
+                width=width,
+                height=height,
+                fps=fps,
+            )
+            if assembled is not None:
+                return assembled
+
         source = self._resolve_source(scene)
 
         if source is not None and source.exists():
@@ -208,6 +222,95 @@ class ClipEditor:
             duration_seconds=target_duration,
             selection_reason=f"synthetic-backdrop:{fallback_tag}",
             is_synthetic=True,
+        )
+
+    def _render_shot_beats(
+        self,
+        scene: SceneSpec,
+        output_path: Path,
+        *,
+        target_duration: float,
+        width: int,
+        height: int,
+        fps: int,
+    ) -> SelectedSegment | None:
+        """Cut and concatenate distinct 3-5s sub-shots for `scene.shot_beats` (8-16 CPM)."""
+        total_beat_dur = sum(b.duration_seconds for b in scene.shot_beats)
+        if total_beat_dur <= 0:
+            return None
+        scale_ratio = target_duration / total_beat_dur
+        beat_clips: list[Path] = []
+        used_sources: list[str] = []
+
+        for b_idx, beat in enumerate(scene.shot_beats):
+            beat_dur = max(0.6, beat.duration_seconds * scale_ratio)
+            pseudo_scene = scene.model_copy(
+                update={
+                    "scene_id": f"{scene.scene_id}_b{b_idx:02d}",
+                    "b_roll_query": beat.query,
+                    "visual_cue": beat.purpose or beat.query,
+                }
+            )
+            src = self._resolve_source(pseudo_scene)
+            if src is None or not src.exists():
+                continue
+            src_dur = _probe_video_duration(src)
+            start_sec = self._choose_start_offset(pseudo_scene, src_dur, beat_dur)
+            beat_out = self.work_dir / f"beat_{scene.scene_id}_{b_idx:02d}.mp4"
+            self._cut_source_clip(
+                src,
+                beat_out,
+                start_seconds=start_sec,
+                duration_seconds=beat_dur,
+                width=width,
+                height=height,
+                fps=fps,
+            )
+            if beat_out.exists():
+                beat_clips.append(beat_out)
+                used_sources.append(f"{src.name}@{start_sec:.1f}s")
+
+        if not beat_clips:
+            return None
+        if len(beat_clips) == 1:
+            shutil.copy2(beat_clips[0], output_path)
+        else:
+            concat_txt = self.work_dir / f"beats_{scene.scene_id}.concat.txt"
+            lines = [
+                f"file '{str(p).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'"
+                for p in beat_clips
+            ]
+            concat_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            res = subprocess.run(
+                [
+                    self.ffmpeg_bin,
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(concat_txt),
+                    "-c",
+                    "copy",
+                    str(output_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+            if res.returncode != 0 or not output_path.exists():
+                return None
+
+        return SelectedSegment(
+            scene_id=scene.scene_id,
+            source_path=self.footage_pool[0],
+            clip_path=output_path,
+            start_seconds=0.0,
+            duration_seconds=target_duration,
+            selection_reason=f"shot-beats({len(beat_clips)}):{','.join(used_sources[:3])}",
+            is_synthetic=False,
         )
 
     def _resolve_source(self, scene: SceneSpec) -> Path | None:

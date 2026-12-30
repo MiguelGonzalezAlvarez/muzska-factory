@@ -26,6 +26,12 @@ from media_engine.captions import CaptionGenerator
 from media_engine.clip_editor import ClipEditor
 from media_engine.hyperframes import HyperFramesGenerator, build_overlay_filter_complex
 from media_engine.ingestor import MediaIngestor
+from media_engine.mastering import (
+    apply_optional_matchering,
+    apply_vocal_eq,
+    build_bgm_stereo_filter,
+    build_loudnorm_filter,
+)
 from media_engine.models import (
     MediaPipelineManifest,
     RenderReport,
@@ -34,10 +40,10 @@ from media_engine.models import (
     VisualEffect,
     WordTimestamp,
 )
+from media_engine.music_library import MusicLibrary
 from media_engine.pause_remover import PauseRemover
 from media_engine.sfx import (
     generate_background_music,
-    generate_music_bed_for_mood,
     normalize_sfx_name,
     synthesize_sfx_cue,
 )
@@ -299,6 +305,15 @@ class VideoRenderer:
             mixed_wav = work_dir / f"vo_sfx_{idx:03d}_{scene.scene_id}.wav"
             final_wav = self._mix_scene_sfx(final_wav, sfx_wav, mixed_wav)
 
+        # Splice real 1 kHz censor beep at the end if requested (never spoken "BEEP").
+        if scene.censor_beep_at_end:
+            beep_wav = work_dir / f"censor_end_{idx:03d}_{scene.scene_id}.wav"
+            synthesize_sfx_cue("censor-beep", beep_wav)
+            spliced_wav = work_dir / f"vo_censor_{idx:03d}_{scene.scene_id}.wav"
+            self._concat_media([final_wav, beep_wav], spliced_wav, is_audio=True)
+            final_wav = spliced_wav
+            scene_dur = probe_audio_duration(final_wav) or (scene_dur + 0.28)
+
         # Add intentional inter-scene breathing room (audio silence + matching video duration).
         breath_pad = max(0.0, trailing_breath_seconds)
         if breath_pad > 0.0:
@@ -535,16 +550,21 @@ class VideoRenderer:
             fps=manifest.fps,
         )
 
-        # Mix genre-switching per-scene music_mood beds (or single BGM fallback) with ducking.
-        master_audio = concat_audio
+        # Apply broadcast vocal presence EQ (de-mud 320 Hz, +4 dB @ 3.2 kHz, +2.5 dB @ 6.5 kHz).
+        eq_voice = work_dir / "concat_vo_eq.wav"
+        apply_vocal_eq(concat_audio, eq_voice, ffmpeg_bin=self.ffmpeg_bin)
+
+        # Mix real stereo Incompetech (or offline fallback) genre-switching music_mood beds.
+        master_audio = eq_voice
         has_moods = any(bool(s.music_mood) for s in scenes)
+        music_lib = MusicLibrary(ffmpeg_bin=self.ffmpeg_bin, allow_network=not smoke)
         bg_music_path: Path | None = None
         if has_moods:
             mood_wavs: list[Path] = []
             for idx_s, rs in enumerate(rendered_scenes):
                 mood = scenes[idx_s].music_mood or "synth-funk"
                 m_wav = work_dir / f"bgm_mood_{idx_s:03d}.wav"
-                generate_music_bed_for_mood(
+                music_lib.get_mood_bed(
                     mood,
                     m_wav,
                     duration_seconds=max(0.6, rs.duration_seconds),
@@ -568,12 +588,15 @@ class VideoRenderer:
         if bg_music_path.exists():
             master_audio = work_dir / "master_audio.wav"
             self._mix_background_music(
-                concat_audio,
+                eq_voice,
                 bg_music_path,
                 master_audio,
                 music_volume_db=manifest.audio_mix.music_volume_db,
                 ducking_ratio=manifest.audio_mix.ducking_ratio,
             )
+
+        # Optional reference mastering via `matchering` when MUZSKA_MATCHERING_REF is configured.
+        master_audio, _ = apply_optional_matchering(master_audio, work_dir / "master_matched.wav")
 
         # Generate WhisperX / fallback word-synced captions.
         captions_path: Path | None = None
@@ -856,12 +879,12 @@ class VideoRenderer:
                 "23",
                 str(output_path),
             ]
-        else:  # SHAKE
-            pad_w, pad_h = width + 48, height + 28
+        else:  # SHAKE (overscan 2020x1136 on 1080p -> zero raw edge pixels ever exposed!)
+            pad_w, pad_h = width + 100, height + 56
             vf = (
                 f"scale={pad_w}:{pad_h},"
-                f"crop={width}:{height}:x='if(lt(t,0.50),24+16*sin(65*t),24)':"
-                f"y='if(lt(t,0.50),14+10*cos(72*t),14)',format=yuv420p"
+                f"crop={width}:{height}:x='if(lt(t,0.50),50+20*sin(55*t),50)':"
+                f"y='if(lt(t,0.50),28+14*cos(43*t),28)',format=yuv420p"
             )
             cmd = [
                 self.ffmpeg_bin,
@@ -1390,8 +1413,9 @@ class VideoRenderer:
         ducking_ratio: float,
     ) -> None:
         vo_dur = probe_audio_duration(voice_wav)
+        bg_chain = build_bgm_stereo_filter(music_volume_db, vo_dur)
         filter_complex = (
-            f"[1:a]volume={music_volume_db:.1f}dB,aloop=loop=-1:size=2e+09,atrim=0:{vo_dur:.3f}[bg];"
+            f"[1:a]{bg_chain}[bg];"
             f"[0:a]asplit=2[vo_main][vo_sc];"
             f"[bg][vo_sc]sidechaincompress=threshold=0.03:ratio={ducking_ratio:.1f}:"
             f"attack=25:release=250[ducked];"
@@ -1430,7 +1454,7 @@ class VideoRenderer:
         burn_in: bool,
         target_lufs: float = -12.0,
     ) -> None:
-        af_loudnorm = f"loudnorm=I={target_lufs:.1f}:TP=-1.0:LRA=11"
+        af_loudnorm = build_loudnorm_filter(target_lufs)
         cmd = [
             self.ffmpeg_bin,
             "-y",

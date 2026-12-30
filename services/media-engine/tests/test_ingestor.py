@@ -63,4 +63,4 @@ def test_ingestor_search_broll_mocked(tmp_path: Path) -> None:
     assert assets[0].duration_seconds == 42.5
     called_cmd = mock_run.call_args.args[0]
     assert "--" in called_cmd
-    assert "ytsearch1:dark souls 2 gameplay" in called_cmd
+    assert "ytsearch1:dark souls 2 gameplay no commentary" in called_cmd

@@ -153,7 +153,7 @@ def test_med2_broll_batch_dedup_cache_and_animated_backdrop(tmp_path: Path) -> N
     cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
     ingestor = MediaIngestor(cache_dir, rate_limit_seconds=0.0, cookies_file=cookies)
 
-    with patch("subprocess.run") as mock_run:
+    with patch("media_engine.ingestor.subprocess.run") as mock_run:
         mock_run.return_value = subprocess.CompletedProcess(
             args=["yt-dlp"], returncode=1, stdout="", stderr="offline"
         )
@@ -163,10 +163,11 @@ def test_med2_broll_batch_dedup_cache_and_animated_backdrop(tmp_path: Path) -> N
         )
     # Cached clip returned without calling yt-dlp; missing clip attempted (with section fallback).
     assert found == [cached_file.resolve()]
-    assert mock_run.call_count == 2
-    for call in mock_run.call_args_list:
+    yt_calls = [c for c in mock_run.call_args_list if "yt-dlp" in str(c.args[0][0])]
+    assert len(yt_calls) == 2
+    for call in yt_calls:
         assert "--cookies" in call.args[0]
-        assert "ytsearch1:missing clip query" in call.args[0]
+        assert "ytsearch1:missing clip query no commentary" in call.args[0]
 
     # Backdrop still must be rich and non-black (mean brightness > 15).
     still = _render_backdrop_still(

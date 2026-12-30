@@ -158,6 +158,20 @@ def build_overlay_filter_complex(
             f"[0:v][ov]overlay=x='(W-w)/2':y='(H-h)/2':"
             f"enable='between(t,{start:.3f},{end:.3f})':shortest=1[vout]"
         )
+    if motion is KeyframeMotion.SHAKE:
+        # Overscan overlay (width+100, height+56 -> 2020x1136 on 1080p) before sinusoidal crop
+        # so full-screen cards NEVER expose raw grey/video pixels along top or left edges!
+        pad_w = width + 100
+        pad_h = height + 56
+        crop_x = f"if(between(t,{start:.3f},{end:.3f}),50+20*sin(55*t),50)"
+        crop_y = f"if(between(t,{start:.3f},{end:.3f}),28+14*cos(43*t),28)"
+        return (
+            f"[1:v]format=rgba,loop=loop=-1:size=1:start=0,fps={fps},"
+            f"scale={pad_w}:{pad_h},"
+            f"crop={width}:{height}:x='{crop_x}':y='{crop_y}'[ov];"
+            f"[0:v][ov]overlay=0:0:"
+            f"enable='between(t,{start:.3f},{end:.3f})':shortest=1[vout]"
+        )
     x_expr, y_expr = build_keyframe_overlay_expr(motion, start, end)
     return (
         f"[0:v][1:v]overlay=x='{x_expr}':y='{y_expr}':"
@@ -321,55 +335,68 @@ class HyperFramesGenerator:
         spec: HyperFrameOverlaySpec,
         accent: tuple[int, int, int, int],
     ) -> None:
-        bar_y1 = int(h * 0.28)
-        bar_y2 = int(h * 0.62)
-        stroke = max(3, int(4 * scale))
+        """Raw YouTube Impact-style bold white black-stroked chapter text (zero SaaS boxes)."""
+        stroke = max(4, int(6 * scale))
+        shadow_off = max(4, int(7 * scale))
+        title_font = _load_font(int(88 * scale), bold=True)
+        sub_font = _load_font(int(40 * scale), bold=True)
 
-        draw.rectangle([0, bar_y1, w, bar_y2], fill=(12, 10, 18, 228))
-        draw.rectangle([0, bar_y1, int(30 * scale), bar_y2], fill=accent)
-        draw.rectangle([0, bar_y1, w, bar_y1 + int(6 * scale)], fill=(255, 209, 102, 255))
-        draw.rectangle([0, bar_y2 - int(6 * scale), w, bar_y2], fill=accent)
-
-        badge_font = _load_font(int(30 * scale), bold=True)
-        title_font = _load_font(int(68 * scale), bold=True)
-        sub_font = _load_font(int(34 * scale), bold=False)
-
-        x_left = int(96 * scale)
-        max_w = w - int(192 * scale)
-        badge_text = (spec.badge or "CAPÍTULO").upper()
-        draw.text(
-            (x_left, bar_y1 + int(32 * scale)),
-            badge_text,
-            font=badge_font,
-            fill=(255, 209, 102, 255),
-        )
-
+        max_w = int(w * 0.84)
         title_lines = _wrap_text_to_width(
             draw, spec.title.upper(), title_font, max_w, max_lines=2, stroke_width=stroke
         )
-        y_cursor = bar_y1 + int(82 * scale)
+        y_cursor = int(h * 0.36)
         for line in title_lines:
+            bbox = draw.textbbox((0, 0), line, font=title_font, stroke_width=stroke)
+            tw = bbox[2] - bbox[0]
+            tx = (w - tw) // 2
+            # Hard black drop shadow + crisp white black-stroked text over clean gameplay
             draw.text(
-                (x_left, y_cursor),
+                (tx + shadow_off, y_cursor + shadow_off),
+                line,
+                font=title_font,
+                fill=(0, 0, 0, 220),
+            )
+            draw.text(
+                (tx, y_cursor),
                 line,
                 font=title_font,
                 fill=(255, 255, 255, 255),
                 stroke_width=stroke,
                 stroke_fill=(0, 0, 0, 255),
             )
-            y_cursor += int(84 * scale)
+            y_cursor += int(102 * scale)
 
         if spec.subtitle:
-            sub_lines = _wrap_text_to_width(draw, spec.subtitle, sub_font, max_w, max_lines=2)
-            sub_y = min(y_cursor + int(12 * scale), bar_y2 - int(96 * scale))
-            for line in sub_lines:
-                draw.text(
-                    (x_left, sub_y),
-                    line,
-                    font=sub_font,
-                    fill=(228, 232, 240, 255),
+            sub_lines = _wrap_text_to_width(
+                draw,
+                spec.subtitle.upper(),
+                sub_font,
+                max_w,
+                max_lines=2,
+                stroke_width=max(2, int(3 * scale)),
+            )
+            for sline in sub_lines:
+                bbox = draw.textbbox(
+                    (0, 0), sline, font=sub_font, stroke_width=max(2, int(3 * scale))
                 )
-                sub_y += int(42 * scale)
+                tw = bbox[2] - bbox[0]
+                tx = (w - tw) // 2
+                draw.text(
+                    (tx + 4, y_cursor + 14),
+                    sline,
+                    font=sub_font,
+                    fill=(0, 0, 0, 210),
+                )
+                draw.text(
+                    (tx, y_cursor + 10),
+                    sline,
+                    font=sub_font,
+                    fill=(255, 220, 100, 255),
+                    stroke_width=max(2, int(3 * scale)),
+                    stroke_fill=(0, 0, 0, 255),
+                )
+                y_cursor += int(52 * scale)
 
     def _draw_sarcastic_popup(
         self,
@@ -688,56 +715,68 @@ class HyperFramesGenerator:
         spec: HyperFrameOverlaySpec,
         accent: tuple[int, int, int, int],
     ) -> None:
-        """Realistic evidence/receipt card (Metacritic, YouTube comment, or store checkout)."""
-        card_w = int(1040 * scale)
-        card_h = int(320 * scale)
+        """Sleek, tight raw evidence/quote card (zero fake red-dot avatar, zero dead whitespace)."""
+        badge_font = _load_font(int(24 * scale), bold=True)
+        title_font = _load_font(int(40 * scale), bold=True)
+        sub_font = _load_font(int(30 * scale), bold=False)
+
+        card_w = int(980 * scale)
+        pad = int(28 * scale)
+        has_score = bool(spec.score and spec.score.strip())
+        tile = int(126 * scale) if has_score else 0
+        text_offset = (tile + int(28 * scale)) if has_score else 0
+        max_tw = card_w - (2 * pad) - text_offset
+
+        title_lines = _wrap_text_to_width(draw, spec.title, title_font, max_tw, max_lines=2)
+        sub_lines = (
+            _wrap_text_to_width(draw, spec.subtitle, sub_font, max_tw, max_lines=2)
+            if spec.subtitle
+            else []
+        )
+        content_h = max(
+            tile,
+            len(title_lines) * int(48 * scale)
+            + len(sub_lines) * int(38 * scale)
+            + (int(12 * scale) if sub_lines else 0),
+        )
+        header_h = int(44 * scale)
+        card_h = header_h + content_h + (2 * pad)
+
         x1 = (w - card_w) // 2
-        y1 = int(h * 0.14)
+        y1 = int(h * 0.12)
         x2 = x1 + card_w
         y2 = y1 + card_h
 
-        draw.rounded_rectangle(
+        # Sharp screenshot drop shadow + crisp dark-slate raw evidence frame (no Bootstrap modal)
+        draw.rectangle(
             [
-                x1 + int(14 * scale),
-                y1 + int(14 * scale),
-                x2 + int(14 * scale),
-                y2 + int(14 * scale),
+                x1 + int(10 * scale),
+                y1 + int(10 * scale),
+                x2 + int(10 * scale),
+                y2 + int(10 * scale),
             ],
-            radius=int(12 * scale),
-            fill=(0, 0, 0, 185),
+            fill=(0, 0, 0, 200),
         )
-        draw.rounded_rectangle(
+        draw.rectangle(
             [x1, y1, x2, y2],
-            radius=int(12 * scale),
-            fill=(250, 250, 252, 248),
-            outline=(210, 214, 220, 255),
+            fill=(16, 18, 24, 242),
+            outline=(240, 240, 245, 255),
             width=max(2, int(3 * scale)),
         )
-        bar_h = int(52 * scale)
-        draw.rounded_rectangle(
-            [x1, y1, x2, y1 + bar_h],
-            radius=int(12 * scale),
-            fill=(24, 26, 32, 255),
-        )
-        draw.rectangle([x1, y1 + bar_h - int(12 * scale), x2, y1 + bar_h], fill=(24, 26, 32, 255))
+        draw.rectangle([x1, y1, x2, y1 + header_h], fill=(28, 32, 42, 255))
 
-        badge_font = _load_font(int(24 * scale), bold=True)
-        title_font = _load_font(int(40 * scale), bold=True)
-        sub_font = _load_font(int(28 * scale), bold=False)
-
-        source_label = (spec.badge or "EVIDENCIA // RECIBO").upper()
+        source_label = (spec.badge or "EVIDENCIA VERIFICADA").upper()
         draw.text(
-            (x1 + int(28 * scale), y1 + int(12 * scale)),
+            (x1 + pad, y1 + int(9 * scale)),
             source_label,
             font=badge_font,
             fill=(255, 209, 102, 255),
         )
 
-        content_y = y1 + bar_h + int(28 * scale)
-        text_x = x1 + int(36 * scale)
-        if spec.score:
-            tile = int(156 * scale)
-            tx1, ty1 = x1 + int(34 * scale), content_y
+        content_y = y1 + header_h + pad
+        text_x = x1 + pad + text_offset
+        if has_score and spec.score:
+            tx1, ty1 = x1 + pad, content_y
             score_col = (220, 38, 38, 255)
             m_num = re.search(r"(\d+(?:\.\d+)?)", spec.score)
             if m_num:
@@ -746,42 +785,29 @@ class HyperFramesGenerator:
                     score_col = (34, 197, 94, 255)
                 elif (val <= 10 and val >= 5.0) or val >= 50:
                     score_col = (234, 179, 8, 255)
-            draw.rounded_rectangle(
-                [tx1, ty1, tx1 + tile, ty1 + tile],
-                radius=int(14 * scale),
-                fill=score_col,
-            )
+            draw.rectangle([tx1, ty1, tx1 + tile, ty1 + tile], fill=score_col)
             score_font = _load_font(
-                int(64 * scale) if len(spec.score) <= 6 else int(36 * scale), bold=True
+                int(56 * scale) if len(spec.score) <= 6 else int(34 * scale), bold=True
             )
             sb = draw.textbbox((0, 0), spec.score, font=score_font)
             sw, sh = sb[2] - sb[0], sb[3] - sb[1]
             draw.text(
-                (tx1 + (tile - sw) // 2, ty1 + (tile - sh) // 2 - int(6 * scale)),
+                (tx1 + (tile - sw) // 2, ty1 + (tile - sh) // 2 - int(4 * scale)),
                 spec.score,
                 font=score_font,
                 fill=(255, 255, 255, 255),
             )
-            text_x = tx1 + tile + int(32 * scale)
-        else:
-            av_r = int(42 * scale)
-            ax, ay = x1 + int(76 * scale), content_y + av_r
-            draw.ellipse([ax - av_r, ay - av_r, ax + av_r, ay + av_r], fill=accent)
-            text_x = x1 + int(146 * scale)
 
-        max_tw = x2 - text_x - int(34 * scale)
-        title_lines = _wrap_text_to_width(draw, spec.title, title_font, max_tw, max_lines=2)
         y_cur = content_y
         for line in title_lines:
-            draw.text((text_x, y_cur), line, font=title_font, fill=(18, 22, 28, 255))
-            y_cur += int(50 * scale)
+            draw.text((text_x, y_cur), line, font=title_font, fill=(255, 255, 255, 255))
+            y_cur += int(48 * scale)
 
-        if spec.subtitle:
-            sub_lines = _wrap_text_to_width(draw, spec.subtitle, sub_font, max_tw, max_lines=2)
+        if sub_lines:
             y_cur += int(10 * scale)
             for sline in sub_lines:
-                draw.text((text_x, y_cur), sline, font=sub_font, fill=(75, 85, 99, 255))
-                y_cur += int(36 * scale)
+                draw.text((text_x, y_cur), sline, font=sub_font, fill=(205, 212, 224, 255))
+                y_cur += int(38 * scale)
 
     def _draw_vision_sidebar(
         self,
@@ -808,13 +834,16 @@ class HyperFramesGenerator:
             draw.line([(0, y), (bar_w - border_w, y)], fill=scan_col, width=1)
             draw.line([(w - bar_w + border_w, y), (w, y)], fill=scan_col, width=1)
 
-        label = (spec.title or "VIEJUNO VISION").upper()[:16]
-        chars = [c for c in label if c != " "][:14]
-        letter_font = _load_font(int(56 * scale), bold=True)
-        step_y = max(int(58 * scale), int((h - 140 * scale) / max(1, len(chars))))
+        # Preserve word spacing (`VIEJUNO VISION`, never `VIEJUNOVISION`) with clear vertical gap.
+        label = " ".join((spec.title or "VIEJUNO VISION").upper().split())[:16]
+        chars = list(label)
+        letter_font = _load_font(int(52 * scale), bold=True)
+        step_y = max(int(52 * scale), int((h - 140 * scale) / max(1, len(chars))))
         start_y = int(70 * scale)
         stroke = max(2, int(3 * scale))
         for idx, ch in enumerate(chars):
+            if ch == " ":
+                continue
             cy = start_y + idx * step_y
             bbox = draw.textbbox((0, 0), ch, font=letter_font, stroke_width=stroke)
             cw_ch = bbox[2] - bbox[0]

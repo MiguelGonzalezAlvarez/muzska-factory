@@ -19,6 +19,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from media_engine.clip_filter import (
+    BANNED_TITLE_KEYWORDS,
+    build_clean_broll_query,
+    detect_split_screen,
+)
+
 SAFE_FILENAME_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 ALLOWED_SCHEMES = {"http", "https"}
 
@@ -154,15 +160,22 @@ class MediaIngestor:
         max_duration_seconds: int = 300,
         timeout_seconds: int = 60,
         download_section: str | None = "*00:00-00:45",
+        enforce_clean_filter: bool = True,
     ) -> list[IngestedAsset]:
-        """Search and download gameplay/trailer B-roll clips via `ytsearchN:<query>`."""
-        clean_query = query.strip()
+        """Search and download clean gameplay/trailer B-roll clips via `ytsearchN:<query>`."""
+        clean_query = build_clean_broll_query(query) if enforce_clean_filter else query.strip()
         if not clean_query:
             return []
         count = max(1, min(max_results, 5))
         search_target = f"ytsearch{count}:{clean_query}"
         self._throttle()
-        out_tmpl = self._safe_output_template(f"broll_{clean_query}")
+        out_tmpl = self._safe_output_template(f"broll_{query.strip()}")
+
+        match_clauses = [f"duration <= {max_duration_seconds}"]
+        if enforce_clean_filter:
+            for kw in BANNED_TITLE_KEYWORDS:
+                match_clauses.append(f"title !*={kw}")
+        match_filter_expr = " & ".join(match_clauses)
 
         def _build_cmd(section: str | None) -> list[str]:
             cmd = [
@@ -173,7 +186,7 @@ class MediaIngestor:
                 "--limit-rate",
                 self.max_download_rate,
                 "--match-filter",
-                f"duration <= {max_duration_seconds}",
+                match_filter_expr,
                 "-f",
                 "mp4[height<=1080]/best[height<=1080]/best",
                 "--print-json",
@@ -235,7 +248,9 @@ class MediaIngestor:
             prefix = sanitize_filename(f"broll_{query}")
             cached = sorted(self.output_dir.glob(f"{prefix}_*.mp4"))
             if cached:
-                return [cached[0].resolve()]
+                clean_cached = [p.resolve() for p in cached if detect_split_screen(p).accepted]
+                if clean_cached:
+                    return [clean_cached[0]]
             try:
                 assets = self.search_broll(
                     query,
@@ -243,7 +258,11 @@ class MediaIngestor:
                     max_duration_seconds=240,
                     timeout_seconds=per_query_timeout,
                 )
-                return [a.local_path for a in assets if a.local_path.exists()]
+                return [
+                    a.local_path
+                    for a in assets
+                    if a.local_path.exists() and detect_split_screen(a.local_path).accepted
+                ]
             except Exception:
                 return []
 

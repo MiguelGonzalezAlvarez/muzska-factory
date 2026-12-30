@@ -82,6 +82,25 @@ class VisualEffect(StrEnum):
     GLITCH = "glitch"
 
 
+class EmotionRef(StrEnum):
+    """Vocal delivery emotion tags for multi-reference F5-Spanish voice routing."""
+
+    CALM = "calm"
+    SARCASTIC = "sarcastic"
+    HYPE = "hype"
+    RANT = "rant"
+    WHISPER = "whisper"
+    DEADPAN = "deadpan"
+
+
+class ShotBeat(CamelModel):
+    """Sub-scene fast-cut shot specification (3-5s per beat for 8-16 CPM pacing)."""
+
+    query: str = Field(min_length=1)
+    duration_seconds: float = Field(gt=0.0)
+    purpose: str | None = None
+
+
 _TS_OVERLAY_TYPE_MAP: dict[str, OverlayKind] = {
     "title-card": OverlayKind.INTRO_CARD,
     "chapter-banner": OverlayKind.CHAPTER_TITLE,
@@ -248,6 +267,22 @@ class SceneSpec(CamelModel):
     editorial_note: str | None = Field(
         default=None,
         validation_alias=AliasChoices("editorial_note", "editorialNote"),
+    )
+    emotion_ref: EmotionRef | None = Field(
+        default=None,
+        validation_alias=AliasChoices("emotion_ref", "emotionRef"),
+    )
+    shot_beats: list[ShotBeat] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("shot_beats", "shotBeats"),
+    )
+    receipt_source_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("receipt_source_url", "receiptSourceUrl"),
+    )
+    censor_beep_at_end: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("censor_beep_at_end", "censorBeepAtEnd"),
     )
     pacing_note: str | None = None
     transition_in: TransitionType | None = Field(
