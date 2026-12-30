@@ -1,18 +1,23 @@
 import {
   DEFAULT_TARGET_WPM,
+  type EmotionRef,
+  type FormatMode,
   type HyperFrameAnimation,
   type HyperFrameOverlayType,
   MIN_PRODUCTION_DURATION_SECONDS,
   type MediaType,
   type MuzskaStyleDNA,
+  type Polarity,
   type ResearchDossier,
   type ScriptAct,
   type ScriptDocument,
   ScriptDocumentSchema,
   type ScriptScene,
+  type ShotBeat,
   type TransitionType,
   type VisualEffect,
 } from "@muzska/contracts";
+import { TieredLlmClient, type TieredLlmOptions } from "./llm-client.ts";
 import { prepareTtsNarration } from "./phonetics.ts";
 
 /**
@@ -29,14 +34,28 @@ export type ScriptFetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-export interface ScriptwriterOptions {
+export interface ScriptwriterOptions extends TieredLlmOptions {
   jobId?: string;
   minDurationMinutes?: number;
-  geminiApiKey?: string;
-  openaiApiKey?: string;
   forceDeterministic?: boolean;
-  fetchImpl?: ScriptFetchLike;
-  timeoutMs?: number;
+}
+
+export function routeFormatAndPolarity(dossier: ResearchDossier): {
+  formatMode: FormatMode;
+  polarity: Polarity;
+} {
+  if (dossier.metacriticScore !== undefined) {
+    if (dossier.metacriticScore >= 85) {
+      const polarity: Polarity =
+        dossier.userScore !== undefined && dossier.userScore < 7.0 ? "mixed" : "praise";
+      return { formatMode: "essay", polarity };
+    }
+    if (dossier.metacriticScore >= 65) {
+      return { formatMode: "long_pap", polarity: "mixed" };
+    }
+    return { formatMode: "long_pap", polarity: "roast" };
+  }
+  return { formatMode: "long_pap", polarity: "mixed" };
 }
 
 interface SceneBlueprint {
@@ -50,6 +69,9 @@ interface SceneBlueprint {
   animation: HyperFrameAnimation;
   sfxCue: string;
   musicMood: string;
+  emotionRef?: EmotionRef;
+  censorBeepAtEnd?: boolean;
+  receiptSourceUrl?: string;
   transitionIn: TransitionType;
   visualEffect: VisualEffect;
   bRollQuery: string;
@@ -313,8 +335,8 @@ function getMediaProfile(mediaType: MediaType): MediaProfile {
       act1ExitPenalty: "pedir reembolsos",
       act2HypeAction: "reservaba ediciones coleccionista a ciegas",
       act2PremiseAction: "ser jugada a las tres de la madrugada",
-      act2ReceiptHeader: "METACRITIC: 48 | USUARIOS: 3.9",
-      act2ReceiptSubtext: "Recibo de realidad frente al tráiler",
+      act2ReceiptHeader: "RECEPCIÓN DE CRÍTICA Y PÚBLICO",
+      act2ReceiptSubtext: "Contraste verificado frente a la campaña",
       act2HookTrapNarration:
         "Es el truco rastrero para que se te cierre la ventana de devolución antes de que descubras el pastel.",
       act2HookTrapCard: "REEMBOLSO CADUCADO.",
@@ -392,11 +414,36 @@ function normalizeClause(text: string): string {
 
 function buildDeterministicActs(
   dossier: ResearchDossier,
-  style: MuzskaStyleDNA,
-): { acts: ActBlueprint[]; trollScore: { score: string; verdictLine: string } } {
+  _style: MuzskaStyleDNA,
+): {
+  acts: ActBlueprint[];
+  formatMode: FormatMode;
+  polarity: Polarity;
+  trollScore: { score: string; verdictLine: string };
+} {
   const { title, mediaType, facts, flaws, controversies, memes, footageQueries } = dossier;
   const redeemingQualities = dossier.redeemingQualities ?? [];
+  const bosses = dossier.bossesOrCharacters ?? [];
+  const mechanics = dossier.mechanics ?? [];
+  const { formatMode, polarity } = routeFormatAndPolarity(dossier);
+  const isPraiseEssay = polarity === "praise";
+  const primarySourceUrl = dossier.sources[0]?.url;
   const media = getMediaProfile(mediaType);
+
+  const entityRef = bosses[0] ?? (mediaType === "videogame" ? "el primer jefe" : "el protagonista");
+  const mechRef =
+    mechanics[0] ?? (mediaType === "videogame" ? "el sistema central" : "el ritmo central");
+
+  const verifiedReceiptHeader =
+    dossier.metacriticScore !== undefined
+      ? `METACRITIC: ${dossier.metacriticScore}/100${dossier.userScore !== undefined ? ` | USUARIOS: ${dossier.userScore}` : ""}`
+      : media.act2ReceiptHeader;
+  const verifiedPriceHeader =
+    dossier.priceUsd !== undefined
+      ? `PRECIO VERIFICADO: $${dossier.priceUsd.toFixed(2)}`
+      : dossier.releaseYear !== undefined
+        ? `${title.toUpperCase()} (${dossier.releaseYear})`
+        : `${title.toUpperCase()} — LANZAMIENTO`;
 
   const factAt = (idx: number, fallback: string) => facts[idx] ?? fallback;
   const flawAt = (idx: number, fallback: string) => flaws[idx] ?? fallback;
@@ -424,29 +471,40 @@ function buildDeterministicActs(
         pacingNote: "Tono suave de cuento de hadas que prepara el latigazo cómico.",
       },
       {
-        narration: `Va a ser que no. ¡Bueno! Ey, hola chicos, ¿qué tal? Bienvenidos una vez más a Poniendo a Parir. Hoy le toca pasar por la mesa de autopsias a ${title}, ${media.article} que media internet defendía como si le pagaran comisión mientras la otra media buscaba cómo ${media.act1ExitPenalty}.`,
-        visualCue: `Tarjeta negra a pantalla completa con texto blanco "VA A SER QUE NO." cortando directo a ${title}.`,
+        narration: isPraiseEssay
+          ? `A ver, vamos a dejarnos de tonterías desde el minuto uno. ${title} es un juegazo descomunal, de esos que te cambian el baremo con ${entityRef} y ${mechRef} —pero eso no significa que no tenga cuatro manías absurdas que te sacan de quicio. ¡Bueno! Ey, hola chicos, ¿qué tal? Hoy vamos a diseccionar ${title} con bisturí.`
+          : `Va a ser que no. ¡Bueno! Ey, hola chicos, ¿qué tal? Bienvenidos una vez más a Poniendo a Parir. Hoy le toca pasar por la mesa de autopsias a ${title}, ${media.article} que media internet defendía como si le pagaran comisión mientras la otra media buscaba cómo ${media.act1ExitPenalty}.`,
+        visualCue: `Tarjeta negra a pantalla completa con texto blanco cortando directo a ${title}.`,
         overlayType: "punchline-card",
-        overlayText: "VA A SER QUE NO.",
-        overlaySubtext: `PONIENDO A PARIR: ${title.toUpperCase()}`,
+        overlayText: isPraiseEssay ? `${title.toUpperCase()} NO ES IMPOSIBLE.` : "VA A SER QUE NO.",
+        overlaySubtext: isPraiseEssay
+          ? `Ensayo sin filtro: ${title}`
+          : `PONIENDO A PARIR: ${title.toUpperCase()}`,
         animation: "none",
         sfxCue: "record-scratch",
         musicMood: "synth-funk",
+        emotionRef: isPraiseEssay ? "calm" : "hype",
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(0),
-        pacingNote: "Corte seco a negro + energía funk directa sin saludos artificiales.",
+        pacingNote: "Corte seco a negro + energía directa sin saludos artificiales.",
       },
       {
-        narration: `Y ya veo venir al listillo de los comentarios con las antorchas preparadas: «¡Pero qué dices, si es una obra maestra incomprendida!». Tranquilo, campeón, suelta el teclado un segundo. Me he tragado ${title} de principio a fin. Spoiler: sale regular tirando a siniestro total.`,
+        narration: isPraiseEssay
+          ? `Y ya veo venir al listillo de los comentarios diciendo: «¡Cómo te atreves a sacarle pegas a ${title} si tiene un ${dossier.metacriticScore ?? 90} en Metacritic!». Tranquilo, campeón, suelta el teclado. Justamente porque adoro lo que hace con ${entityRef} y ${mechRef}, toca hablar sin anestesia de sus luces y sus sombras.`
+          : `Y ya veo venir al listillo de los comentarios con las antorchas preparadas: «¡Pero qué dices, si es una obra maestra incomprendida!». Tranquilo, campeón, suelta el teclado un segundo. Me he tragado ${title} de principio a fin. Spoiler: sale regular tirando a siniestro total.`,
         visualCue: `Recibo de comentarios reales/estilizados de YouTube pegado limpiamente sobre metraje de ${title}.`,
         overlayType: "receipt-card",
-        overlayText: "COMENTARIOS DE YOUTUBE",
-        overlaySubtext: "«Es una obra maestra incomprendida, no sabes nada»",
+        overlayText: "COMENTARIOS DE LA COMUNIDAD",
+        overlaySubtext: isPraiseEssay
+          ? `«¿Cómo te atreves a criticar ${title}?»`
+          : "«Es una obra maestra incomprendida, no sabes nada»",
         overlayBadge: "RECIBO #1",
+        receiptSourceUrl: primarySourceUrl,
         animation: "pop",
         sfxCue: "vine-boom",
         musicMood: "swing-jazz",
+        emotionRef: "sarcastic",
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(1),
@@ -502,7 +560,9 @@ function buildDeterministicActs(
         pacingNote: "Voz mock-PR solemne con metales épicos de tráiler.",
       },
       {
-        narration: `Y claro, uno pica como un pardillo. ${factAt(0, `${title} prometió marcar una época con una ambición desmedida.`)} Sobre el papel sonaba de escándalo, pidiendo a gritos ${media.act2PremiseAction}. En realidad, en cuanto apagas el tráiler y entras en el producto final... te comes un mojón como un piano.`,
+        narration: isPraiseEssay
+          ? `Y claro, uno entra pensando que ya lo ha visto todo. ${factAt(0, `${title} llegó con una ambición artística tremenda.`)} Cuando ves cómo encaja ${mechRef} con ${entityRef}, entiendes por qué la gente perdió la cabeza... aunque el primer susto te pone a sudar tinta.`
+          : `Y claro, uno pica como un pardillo. ${factAt(0, `${title} prometió marcar una época con una ambición desmedida.`)} Sobre el papel sonaba de escándalo, pidiendo a gritos ${media.act2PremiseAction}. En realidad, en cuanto apagas el tráiler y entras en el producto final... te comes un mojón como un piano.`,
         visualCue: `Corte brusco a música de salsa irónica sobre el momento más cutre de ${title}.`,
         overlayType: "none",
         overlayText: "",
@@ -530,30 +590,36 @@ function buildDeterministicActs(
       },
       {
         narration: `Y flipa con la tormenta que estalló desde el día uno: ${contAt(0, `El contraste brutal entre los adelantos de ${title} y el producto final.`)} Cada vez que alguien señalaba un recorte descarado, salía un señor con corbata jurando que era «visión creativa». Claro que sí, campeón, visión creativa con presbicia.`,
-        visualCue: `Recibo de tienda / lanzamiento con precio real contrastado sobre el metraje de ${title}.`,
+        visualCue: `Recibo verificado de lanzamiento contrastado sobre el metraje de ${title}.`,
         overlayType: "receipt-card",
-        overlayText: "€69.99 — COMPRAR AHORA",
-        overlaySubtext: "Visión creativa™ (no llegábamos a fecha)",
-        overlayBadge: "FACTURA REAL",
+        overlayText: verifiedPriceHeader,
+        overlaySubtext: "Visión creativa™ frente a la realidad del estreno",
+        overlayBadge: "DATO VERIFICADO",
+        receiptSourceUrl: primarySourceUrl,
         animation: "none",
         sfxCue: "cash-register",
         musicMood: "swing-jazz",
+        emotionRef: "sarcastic",
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(1),
-        pacingNote: "Prueba de precio/recibo con sarcasmo seco.",
+        pacingNote: "Prueba verificada con sarcasmo seco.",
       },
       {
-        narration: `Mientras tanto, cierta prensa especializada repartía dieces como si caducaran el martes. ${contAt(2, "La brecha abismal entre notas infladas y la experiencia real de la audiencia.")} Te juro que lees algunas críticas y te preguntas si a esa gente le mandaron el producto del universo paralelo. Pues nada. Fenomenal.`,
+        narration: isPraiseEssay
+          ? `En la prensa especializada el consenso fue rotundo${dossier.metacriticScore !== undefined ? ` con un ${dossier.metacriticScore} sobre cien en Metacritic` : ""}. ${contAt(2, `El debate real no es si ${title} es bueno, sino qué decisiones técnicas o de diseño envejecieron peor.`)} Y ahí es donde toca mirar con lupa. Pues nada. Al lío.`
+          : `Mientras tanto, cierta prensa especializada repartía dieces como si caducaran el martes. ${contAt(2, "La brecha abismal entre notas infladas y la experiencia real de la audiencia.")} Te juro que lees algunas críticas y te preguntas si a esa gente le mandaron el producto del universo paralelo. Pues nada. Fenomenal.`,
         visualCue:
           "Tarjeta de recibo Metacritic/crítica pegada limpiamente sobre el metraje con silencio seco.",
         overlayType: "receipt-card",
-        overlayText: media.act2ReceiptHeader,
+        overlayText: verifiedReceiptHeader,
         overlaySubtext: media.act2ReceiptSubtext,
         overlayBadge: "PRUEBA #2",
+        receiptSourceUrl: primarySourceUrl,
         animation: "none",
         sfxCue: "crickets-deadpan",
         musicMood: "dead-air",
+        emotionRef: "deadpan",
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(7),
@@ -728,14 +794,17 @@ function buildDeterministicActs(
     title: "3 — El Despropósito: Clímax y Pitido",
     scenes: [
       {
-        narration: `Tres: el despropósito absoluto. Si lo anterior os parecía grave, agarraos a la silla: el tramo cumbre de ${title} es un atentado directo contra la inteligencia humana.`,
+        narration: isPraiseEssay
+          ? `Tres: el punto donde pierdes la paciencia incluso cuando adoras ${title}. Porque sí, el ambiente es brutal, pero cuando te estrellan contra ${entityRef} con un fallo absurdo de cámara o ritmo, te hierve la sangre igual.`
+          : `Tres: el despropósito absoluto. Si lo anterior os parecía grave, agarraos a la silla: el tramo cumbre de ${title} es un atentado directo contra la inteligencia humana.`,
         visualCue: `Único corte con estática breve de TV (1x) abriendo el banner "3 — EL DESPROPÓSITO".`,
         overlayType: "chapter-banner",
-        overlayText: "3 — EL DESPROPÓSITO",
+        overlayText: isPraiseEssay ? "3 — DONDE PIERDES LA PACIENCIA" : "3 — EL DESPROPÓSITO",
         overlaySubtext: "Aquí se nos va de las manos",
         animation: "none",
         sfxCue: "static-zap",
         musicMood: "metal-roast",
+        emotionRef: "rant",
         transitionIn: "static-glitch",
         visualEffect: "none",
         bRollQuery: q(2),
@@ -756,18 +825,20 @@ function buildDeterministicActs(
       },
       {
         narration:
-          "A la primera cagada todavía doy el beneficio de la duda. A la segunda arqueo la ceja hasta tocarme la nuca. Pero a la tercera burrada seguida en cinco minutos solo puedo gritar: ¡QUÉ HIJOS DE... BEEP! Es que me dan ganas de cerrar el chiringuito y criar palomas.",
-        visualCue: `Tarjeta negra con slam blanco "QUE HIJOS DE &%=$" + pitido de censura solo audio.`,
+          "A la primera cagada todavía doy el beneficio de la duda. A la segunda arqueo la ceja hasta tocarme la nuca. Pero a la tercera burrada seguida en cinco minutos solo puedo gritar: ¡QUÉ HIJOS DE...! Es que me dan ganas de cerrar el chiringuito y criar palomas.",
+        visualCue: `Tarjeta negra con slam blanco "QUE HIJOS DE &%=$" + pitido de censura real 1 kHz solo audio.`,
         overlayType: "punchline-card",
         overlayText: "QUE HIJOS DE &%=$",
         overlaySubtext: "Censura de emergencia",
         animation: "shake",
         sfxCue: "censor-beep",
         musicMood: "dead-air",
+        emotionRef: "rant",
+        censorBeepAtEnd: true,
         transitionIn: "hard-cut",
         visualEffect: "shake",
         bRollQuery: q(3),
-        pacingNote: "Pitido de censura solo audio (estilo Battlefield 4) + silencio seco.",
+        pacingNote: "Pitido de censura solo audio (sin que el TTS diga BEEP) + silencio seco.",
       },
       {
         narration: `Y lo que más me enciende no es el fallo en sí, sino la chulería con la que ${title} te lo planta delante esperando aplausos. —Oye, ¿eso tiene sentido? —Calla y escucha los violines épicos al doscientos por cien. Mientras tanto, la lógica interna pide rescate desde el sótano.`,
@@ -785,7 +856,7 @@ function buildDeterministicActs(
       },
       {
         narration:
-          "Es que te juro que si tengo que aguantar otro minuto de esto me da un... BEEP. Perdón, se me ha ido la olla. Sí, llevo diez minutos gritándole a una pantalla como un abuelo enfadado con una nube. Mi madre está orgullosísima. En fin. Qué vida esta.",
+          "Es que te juro que si tengo que aguantar otro minuto de esto me da un... Perdón, se me ha ido la olla. Sí, llevo diez minutos gritándole a una pantalla como un abuelo enfadado con una nube. Mi madre está orgullosísima. En fin. Qué vida esta.",
         visualCue: `Corte seco a silencio con metraje quieto de ${title} y segundo pitido solo audio.`,
         overlayType: "sarcastic-popup",
         overlayText: "MI MADRE ESTÁ ORGULLOSÍSIMA",
@@ -793,10 +864,12 @@ function buildDeterministicActs(
         animation: "none",
         sfxCue: "censor-beep",
         musicMood: "dead-air",
+        emotionRef: "deadpan",
+        censorBeepAtEnd: true,
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(3),
-        pacingNote: "Autodesprecio seco con pausa larga de dead-air.",
+        pacingNote: "Autodesprecio seco con pausa larga de dead-air y pitido real.",
       },
       {
         narration:
@@ -974,9 +1047,15 @@ function buildDeterministicActs(
 
   return {
     acts: [act1, act2, act3, act4, act5, act6],
+    formatMode,
+    polarity,
     trollScore: {
-      score: media.trollScore,
-      verdictLine: media.trollVerdict,
+      score: isPraiseEssay
+        ? `Obra maestra con cuatro manías: ${title} merece cada hora`
+        : media.trollScore,
+      verdictLine: isPraiseEssay
+        ? `Pese a sus tropiezos puntuales, ${title} brilla por mérito propio gracias a ${mechRef} y ${entityRef}.`
+        : media.trollVerdict,
     },
   };
 }
@@ -1191,15 +1270,16 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
     build: ({ title, media, sfx, query }) => {
       if (media.mediaType === "videogame") {
         return {
-          narration: `Y ojo con la moda asquerosa que rodea a ${title}: sacarlo a medio hornear y prometer que dentro de seis meses lo arreglan con un parche de cuarenta y ocho gigas. Qué maravilla pagar precio completo para hacer de becario de pruebas gratis.`,
-          visualCue: `Recibo de parche Día Uno (48 GB) pegado sobre el metraje de ${title}.`,
+          narration: `Y ojo con la moda asquerosa de la industria actual alrededor de ${title}: sacar parches gigantescos el primer día y prometer que dentro de seis meses quedará fino. Qué maravilla pagar precio completo para hacer de becario de pruebas gratis.`,
+          visualCue: `Recibo sobre el estado de lanzamiento y actualizaciones de ${title}.`,
           overlayType: "receipt-card",
-          overlayText: "PARCHE DÍA UNO: 48 GB",
-          overlaySubtext: "Beta de pago completo",
+          overlayText: "ACTUALIZACIÓN DE LANZAMIENTO",
+          overlaySubtext: "Parches de día uno en la industria",
           overlayBadge: "ACTUALIZACIÓN",
           animation: "none",
           sfxCue: sfx,
           musicMood: "metal-roast",
+          emotionRef: "rant",
           transitionIn: "hard-cut",
           visualEffect: "none",
           bRollQuery: query,
@@ -1512,9 +1592,101 @@ const EXPANSION_BEATS: ExpansionBeatDef[] = [
   },
 ];
 
+function inferEmotionRef(scene: SceneBlueprint, actNumber: number): EmotionRef {
+  if (scene.emotionRef) return scene.emotionRef;
+  if (scene.musicMood === "metal-roast" || scene.sfxCue === "censor-beep") return "rant";
+  if (scene.musicMood === "dead-air") return "deadpan";
+  if (scene.musicMood === "piano-melancholic") return "calm";
+  if (scene.musicMood === "epic-brass") return "hype";
+  if (actNumber === 4) return "rant";
+  if (actNumber === 5 || actNumber === 6) return "calm";
+  return "sarcastic";
+}
+
+function buildDistinctSceneQuery(
+  dossier: ResearchDossier,
+  sceneIndex: number,
+  actNumber: number,
+  fallbackQuery: string,
+): string {
+  const suffix =
+    dossier.mediaType === "videogame"
+      ? "no commentary"
+      : dossier.mediaType === "series"
+        ? "TV series"
+        : "movie";
+  const entities = dossier.bossesOrCharacters ?? [];
+  const mechanics = dossier.mechanics ?? [];
+  const anglePool = [
+    "opening sequence",
+    "combat showcase",
+    "boss encounter",
+    "exploration atmosphere",
+    "environment details",
+    "character interaction",
+    "key setpiece",
+    "soundtrack moment",
+    "late game challenge",
+    "finale sequence",
+    "cinematic highlight",
+    "world architecture",
+  ];
+
+  if (sceneIndex < entities.length && entities[sceneIndex]) {
+    return `${dossier.title} ${entities[sceneIndex]} ${suffix}`;
+  }
+  const mechIdx = sceneIndex - entities.length;
+  if (mechIdx >= 0 && mechIdx < mechanics.length && mechanics[mechIdx]) {
+    return `${dossier.title} ${mechanics[mechIdx]} ${suffix}`;
+  }
+  const angle = anglePool[sceneIndex % anglePool.length] ?? `act ${actNumber} moment`;
+  const entityHint = entities.length > 0 ? ` ${entities[sceneIndex % entities.length]}` : "";
+  const candidate = `${dossier.title}${entityHint} ${angle} part ${Math.floor(sceneIndex / anglePool.length) + 1} ${suffix}`;
+  return candidate.trim() || fallbackQuery;
+}
+
+function buildShotBeatsForScene(
+  dossier: ResearchDossier,
+  sceneSeconds: number,
+  baseQuery: string,
+  sceneIndex: number,
+): ShotBeat[] {
+  const beatCount = Math.max(2, Math.min(6, Math.round(sceneSeconds / 4)));
+  const beatDuration = Number((sceneSeconds / beatCount).toFixed(2));
+  const entities = dossier.bossesOrCharacters ?? [];
+  const mechanics = dossier.mechanics ?? [];
+  const suffix =
+    dossier.mediaType === "videogame"
+      ? "gameplay no commentary"
+      : dossier.mediaType === "series"
+        ? "TV series scene"
+        : "movie scene";
+  const purposes = ["establish", "proof", "reaction", "detail", "punchline", "transition"];
+
+  const beats: ShotBeat[] = [];
+  for (let i = 0; i < beatCount; i += 1) {
+    let query = baseQuery;
+    if (i === 1 && entities.length > 0) {
+      query = `${dossier.title} ${entities[(sceneIndex + i) % entities.length]} ${suffix}`;
+    } else if (i === 2 && mechanics.length > 0) {
+      query = `${dossier.title} ${mechanics[(sceneIndex + i) % mechanics.length]} ${suffix}`;
+    } else if (i > 0) {
+      query = `${baseQuery} angle ${i + 1}`;
+    }
+    beats.push({
+      query,
+      durationSeconds: Math.max(1.5, Math.min(6.0, beatDuration)),
+      purpose: purposes[i % purposes.length],
+    });
+  }
+  return beats;
+}
+
 function compileActsToScriptDocument(
   blueprints: ActBlueprint[],
   trollScore: { score: string; verdictLine: string },
+  formatMode: FormatMode,
+  polarity: Polarity,
   dossier: ResearchDossier,
   style: MuzskaStyleDNA,
   jobId: string,
@@ -1664,19 +1836,92 @@ function compileActsToScriptDocument(
 
   let totalWordCount = 0;
   let totalEstimatedSeconds = 0;
+  let globalSceneIndex = 0;
+  const usedAnchors = new Set<string>();
+
+  const anchorPhrases = [
+    (e: string, m?: string) =>
+      m
+        ? `Lo ves clarísimo en cuanto te cruzas con ${e} y su ${m}.`
+        : `Solo hay que acordarse de ${e} para entender de qué hablo.`,
+    (e: string, m?: string) =>
+      m
+        ? `Pregúntale a cualquiera que haya sufrido ${e} lidiando con ${m}.`
+        : `Quien haya pasado por ${e} sabe exactamente a qué me refiero.`,
+    (e: string, m?: string) =>
+      m
+        ? `Ahí tienes el ejemplo perfecto de ${e} chocando de frente con ${m}.`
+        : `El tramo de ${e} resume este asunto mejor que mil discursos.`,
+    (e: string, m?: string) =>
+      m
+        ? `Hasta en ${e} se nota cómo ${m} condiciona cada minuto.`
+        : `Mirar a ${e} te ahorra media explicación técnica.`,
+    (e: string, m?: string) =>
+      m
+        ? `Es imposible hablar en serio de ${e} sin señalar el papel de ${m}.`
+        : `Con ${e} encima de la mesa sobran las palabras.`,
+    (e: string, m?: string) =>
+      m
+        ? `Basta repasar lo que ocurre en ${e} cuando entra en escena ${m}.`
+        : `Solo recordar ${e} ya te devuelve la memoria al instante.`,
+    (e: string, m?: string) =>
+      m
+        ? `Cualquiera que recuerde ${e} sabe que ${m} se roba el protagonismo.`
+        : `Nadie que haya visto ${e} olvida ese momento.`,
+    (e: string, m?: string) =>
+      m
+        ? `Entre ${e} y ${m} queda retratado el tono entero de la obra.`
+        : `Con el caso de ${e} queda todo dicho.`,
+  ];
 
   const acts: ScriptAct[] = workingActs.map((act) => {
     let actSeconds = 0;
+    const entities = dossier.bossesOrCharacters ?? [];
+    const mechanics = dossier.mechanics ?? [];
     const scenes: ScriptScene[] = act.scenes.map((scene, idx) => {
-      const words = countWords(scene.narration);
+      let narration = scene.narration;
+      const entity = entities[globalSceneIndex % Math.max(entities.length, 1)];
+      const cycle = Math.floor(globalSceneIndex / Math.max(entities.length, 1));
+      const mechanic =
+        mechanics.length > 0 ? mechanics[(globalSceneIndex + cycle) % mechanics.length] : undefined;
+      if (
+        entity &&
+        !narration.toLowerCase().includes(entity.toLowerCase()) &&
+        globalSceneIndex % 3 !== 2
+      ) {
+        for (let offset = 0; offset < anchorPhrases.length; offset += 1) {
+          const phraseFn =
+            anchorPhrases[(cycle + globalSceneIndex + offset) % anchorPhrases.length];
+          if (!phraseFn) continue;
+          const candidateAnchor = phraseFn(entity, mechanic);
+          const key = normalizeClause(candidateAnchor);
+          if (!usedAnchors.has(key)) {
+            usedAnchors.add(key);
+            narration = `${narration} ${candidateAnchor}`;
+            break;
+          }
+        }
+      }
+
+      const words = countWords(narration);
       const seconds = estimateSecondsForWords(words, effectiveWpm);
       totalWordCount += words;
       actSeconds += seconds;
+      const distinctQuery = buildDistinctSceneQuery(
+        dossier,
+        globalSceneIndex,
+        act.actNumber,
+        scene.bRollQuery,
+      );
+      const shotBeats = buildShotBeatsForScene(dossier, seconds, distinctQuery, globalSceneIndex);
+      const emotionRef = inferEmotionRef(scene, act.actNumber);
+      globalSceneIndex += 1;
+
       return {
         sceneId: `act${act.actNumber}_scene${String(idx + 1).padStart(2, "0")}`,
         actNumber: act.actNumber,
-        narration: scene.narration,
-        ttsNarration: prepareTtsNarration(scene.narration),
+        narration,
+        ttsNarration: prepareTtsNarration(narration),
         estimatedSeconds: seconds,
         wordCount: words,
         visualCue: scene.visualCue,
@@ -1692,7 +1937,11 @@ function compileActsToScriptDocument(
         musicMood: scene.musicMood,
         transitionIn: scene.transitionIn,
         visualEffect: scene.visualEffect,
-        bRollQuery: scene.bRollQuery,
+        emotionRef,
+        shotBeats,
+        ...(scene.receiptSourceUrl ? { receiptSourceUrl: scene.receiptSourceUrl } : {}),
+        ...(scene.censorBeepAtEnd !== undefined ? { censorBeepAtEnd: scene.censorBeepAtEnd } : {}),
+        bRollQuery: distinctQuery,
         pacingNote: scene.pacingNote,
       };
     });
@@ -1716,6 +1965,8 @@ function compileActsToScriptDocument(
     styleVersion: style.version,
     generatedAt: new Date().toISOString(),
     generationMode,
+    formatMode,
+    polarity,
     totalWordCount,
     totalEstimatedSeconds: Number(totalEstimatedSeconds.toFixed(2)),
     acts,
@@ -1800,18 +2051,12 @@ function extractJsonObject(rawText: string): unknown | null {
 }
 
 export class MuzskaScriptwriter {
-  private readonly geminiApiKey?: string;
-  private readonly openaiApiKey?: string;
+  private readonly llmClient: TieredLlmClient;
   private readonly forceDeterministic: boolean;
-  private readonly fetchImpl: ScriptFetchLike;
-  private readonly timeoutMs: number;
 
   constructor(options: ScriptwriterOptions = {}) {
-    this.geminiApiKey = options.geminiApiKey ?? process.env.GEMINI_API_KEY;
-    this.openaiApiKey = options.openaiApiKey ?? process.env.OPENAI_API_KEY;
+    this.llmClient = new TieredLlmClient(options);
     this.forceDeterministic = options.forceDeterministic ?? false;
-    this.fetchImpl = options.fetchImpl ?? fetch;
-    this.timeoutMs = options.timeoutMs ?? 30000;
   }
 
   async generate(
@@ -1826,132 +2071,36 @@ export class MuzskaScriptwriter {
     );
 
     if (!this.forceDeterministic) {
-      if (this.geminiApiKey && this.geminiApiKey.trim().length > 0) {
-        const llmScript = await this.tryGemini(
-          dossier,
-          style,
-          minSeconds,
-          jobId,
-          this.geminiApiKey.trim(),
-        );
+      const prompt = buildLlmPrompt(dossier, style, minSeconds, jobId);
+      const llmRes = await this.llmClient.generateJson(
+        prompt,
+        "Eres un guionista experto en el estilo real de Muzska89.",
+      );
+      if (llmRes) {
+        const llmScript = this.validateLlmScript(llmRes.text, minSeconds);
         if (llmScript) {
           return llmScript;
         }
       }
-
-      if (this.openaiApiKey && this.openaiApiKey.trim().length > 0) {
-        const llmScript = await this.tryOpenAI(
-          dossier,
-          style,
-          minSeconds,
-          jobId,
-          this.openaiApiKey.trim(),
+      if (this.llmClient.getConfiguredProviders().length === 0) {
+        console.warn(
+          "[scriptwriter] No LLM provider configured (GEMINI_API_KEY / OPENROUTER_API_KEY / OLLAMA_HOST); falling back to deterministic generator.",
         );
-        if (llmScript) {
-          return llmScript;
-        }
       }
     }
 
-    const { acts, trollScore } = buildDeterministicActs(dossier, style);
+    const { acts, formatMode, polarity, trollScore } = buildDeterministicActs(dossier, style);
     return compileActsToScriptDocument(
       acts,
       trollScore,
+      formatMode,
+      polarity,
       dossier,
       style,
       jobId,
       minSeconds,
       "deterministic-fallback",
     );
-  }
-
-  private async tryGemini(
-    dossier: ResearchDossier,
-    style: MuzskaStyleDNA,
-    minSeconds: number,
-    jobId: string,
-    apiKey: string,
-  ): Promise<ScriptDocument | null> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const response = await this.fetchImpl(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: buildLlmPrompt(dossier, style, minSeconds, jobId) }] }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0.8 },
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        return null;
-      }
-
-      const data = (await response.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
-        return null;
-      }
-
-      return this.validateLlmScript(rawText, minSeconds);
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  private async tryOpenAI(
-    dossier: ResearchDossier,
-    style: MuzskaStyleDNA,
-    minSeconds: number,
-    jobId: string,
-    apiKey: string,
-  ): Promise<ScriptDocument | null> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      const response = await this.fetchImpl("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: "gpt-4o-mini",
-          response_format: { type: "json_object" },
-          temperature: 0.8,
-          messages: [
-            { role: "system", content: "Eres un guionista experto en el estilo real de Muzska89." },
-            { role: "user", content: buildLlmPrompt(dossier, style, minSeconds, jobId) },
-          ],
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        return null;
-      }
-
-      const data = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const rawText = data.choices?.[0]?.message?.content;
-      if (!rawText) {
-        return null;
-      }
-
-      return this.validateLlmScript(rawText, minSeconds);
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   private validateLlmScript(rawText: string, minSeconds: number): ScriptDocument | null {

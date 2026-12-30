@@ -55,9 +55,9 @@ describe("MuzskaScriptwriter", () => {
     expect(fullNarration).not.toContain("montaña rusa");
     expect(fullNarration).not.toContain("es un videojuego de");
 
-    // Intro catchphrase appears in Act 1 intro (act1_scene02), NOT after the title card
+    // Authentic Muzska89 intro appears in Act 1 intro (act1_scene02), NOT after the title card
     const act1 = script.acts[0];
-    expect(act1?.scenes[1]?.narration).toContain("Poniendo a Parir");
+    expect(act1?.scenes[1]?.narration).toContain("Ey, hola chicos");
     expect(act1?.scenes[2]?.narration).not.toContain("Bienvenidos una vez más");
 
     // Act 5 honest concession uses dossier.redeemingQualities

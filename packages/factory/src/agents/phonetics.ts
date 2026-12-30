@@ -211,8 +211,12 @@ function convertYearsAndNumbers(text: string): string {
 }
 
 export function toSpanishPhonetic(text: string): string {
-  // Strip inverted punctuation and guillemets; turn mock-dialogue em-dashes into clean TTS pauses
-  let result = text.replace(/[¡¿«»]/g, "").replace(/\s*—\s*/g, "... ");
+  // Strip literal BEEP/[BEEP] tokens (so TTS never speaks "beep"), inverted punctuation & guillemets;
+  // turn mock-dialogue em-dashes into clean TTS pauses.
+  let result = text
+    .replace(/\[\s*beep\s*\]|\(\s*beep\s*\)|\bbeep\b/gi, "...")
+    .replace(/[¡¿«»]/g, "")
+    .replace(/\s*—\s*/g, "... ");
 
   for (const [pattern, replacement] of MULTI_WORD_LOANWORDS) {
     result = result.replace(pattern, replacement);

@@ -286,6 +286,10 @@ export function buildMediaManifest(
       ...(scene.musicMood ? { musicMood: scene.musicMood } : {}),
       ...(scene.transitionIn ? { transitionIn: scene.transitionIn } : {}),
       ...(scene.visualEffect ? { visualEffect: scene.visualEffect } : {}),
+      ...(scene.emotionRef ? { emotionRef: scene.emotionRef } : {}),
+      ...(scene.shotBeats ? { shotBeats: scene.shotBeats } : {}),
+      ...(scene.receiptSourceUrl ? { receiptSourceUrl: scene.receiptSourceUrl } : {}),
+      ...(scene.censorBeepAtEnd !== undefined ? { censorBeepAtEnd: scene.censorBeepAtEnd } : {}),
       hyperFrameOverlay: scene.hyperFrameOverlay,
     })),
   );

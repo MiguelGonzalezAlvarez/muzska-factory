@@ -11,6 +11,13 @@ export {
   sanitizeEncyclopedicText,
 } from "./adapters/firecrawl.ts";
 export {
+  type GameResearchEnrichment,
+  type GameResearchOptions,
+  type ResearchFetchLike,
+  fetchGameResearchEnrichment,
+  resolveFandomSlug,
+} from "./adapters/game-research.ts";
+export {
   type BuildMediaManifestOptions,
   DEFAULT_RENDER_TIMEOUT_MS,
   DEFAULT_SMOKE_TIMEOUT_MS,
@@ -27,6 +34,13 @@ export {
   resolveAutoVoiceConfig,
   selectPreviewScenes,
 } from "./adapters/media-bridge.ts";
+export {
+  type LlmFetchLike,
+  type LlmProviderName,
+  type LlmTextResult,
+  TieredLlmClient,
+  type TieredLlmOptions,
+} from "./agents/llm-client.ts";
 export {
   addIntentionalPauses,
   numberToSpanishWords,
@@ -45,6 +59,7 @@ export {
   countWords,
   generateScript,
   getEffectiveWpm,
+  routeFormatAndPolarity,
 } from "./agents/scriptwriter.ts";
 export {
   type HelpCliCommand,

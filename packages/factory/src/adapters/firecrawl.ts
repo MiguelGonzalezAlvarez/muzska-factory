@@ -4,6 +4,7 @@ import {
   ResearchDossierSchema,
   type ResearchSource,
 } from "@muzska/contracts";
+import { fetchGameResearchEnrichment } from "./game-research.ts";
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -115,46 +116,220 @@ export function sanitizeEncyclopedicText(text: string, fallback: string): string
   return cleaned;
 }
 
-function buildDefaultFootageQueries(title: string, mediaType: MediaType): string[] {
-  if (mediaType === "videogame") {
-    return [
-      `${title} videogame official trailer E3 hype`,
-      `${title} videogame gameplay combat glitches funny moments`,
-      `${title} videogame boss fight hitbox fail gameplay`,
-      `${title} videogame cutscene cringe dialogue gameplay`,
-      `${title} videogame graphics comparison downgrade gameplay`,
-      `${title} videogame level design exploration gameplay`,
-      `${title} videogame soundtrack ost atmosphere gameplay`,
-      `${title} videogame ending credits review gameplay`,
-    ];
-  }
-  if (mediaType === "series") {
-    return [
-      `${title} TV series official trailer Netflix show`,
-      `${title} TV series worst scene dialogue compilation show`,
-      `${title} TV series plot holes explained show`,
-      `${title} TV series finale reaction breakdown show`,
-      `${title} TV series cgi budget moments show`,
-      `${title} TV series cinematography scenes show`,
-      `${title} TV series soundtrack theme show`,
-      `${title} TV series cast interview behind the scenes show`,
-    ];
-  }
-  return [
-    `${title} movie official trailer film hype`,
-    `${title} movie bad cgi moments film`,
-    `${title} movie plot holes scene breakdown film`,
-    `${title} movie villain monologue scene film`,
-    `${title} movie climax action sequence film`,
-    `${title} movie best cinematography scenes film`,
-    `${title} movie soundtrack score theme film`,
-    `${title} movie ending scene review film`,
-  ];
+function buildDefaultFootageQueries(
+  title: string,
+  mediaType: MediaType,
+  entities: string[] = [],
+  mechanics: string[] = [],
+): string[] {
+  const base =
+    mediaType === "videogame"
+      ? [
+          `${title} official trailer no commentary`,
+          `${title} combat gameplay no commentary`,
+          `${title} boss fight gameplay no commentary`,
+          `${title} exploration atmosphere gameplay no commentary`,
+          `${title} cutscenes story gameplay no commentary`,
+          `${title} level design walkthrough no commentary`,
+          `${title} soundtrack ost theme no commentary`,
+          `${title} ending sequence gameplay no commentary`,
+        ]
+      : mediaType === "series"
+        ? [
+            `${title} TV series official trailer show`,
+            `${title} TV series best scenes show`,
+            `${title} TV series plot breakdown show`,
+            `${title} TV series finale scene show`,
+            `${title} TV series cinematography scenes show`,
+            `${title} TV series dialogue scene show`,
+            `${title} TV series soundtrack theme show`,
+            `${title} TV series behind the scenes show`,
+          ]
+        : [
+            `${title} movie official trailer film`,
+            `${title} movie action sequence film`,
+            `${title} movie plot scenes film`,
+            `${title} movie villain scene film`,
+            `${title} movie climax sequence film`,
+            `${title} movie cinematography scenes film`,
+            `${title} movie soundtrack score film`,
+            `${title} movie ending scene film`,
+          ];
+
+  const entityQueries = entities
+    .slice(0, 6)
+    .map((e) =>
+      mediaType === "videogame"
+        ? `${title} ${e} gameplay no commentary`
+        : `${title} ${e} ${mediaType === "series" ? "TV series scene" : "movie scene"}`,
+    );
+
+  const mechanicQueries = mechanics
+    .slice(0, 4)
+    .map((m) =>
+      mediaType === "videogame"
+        ? `${title} ${m} gameplay showcase no commentary`
+        : `${title} ${m} ${mediaType === "series" ? "TV series" : "movie"}`,
+    );
+
+  return dedupeStrings([...entityQueries, ...mechanicQueries, ...base], 18);
 }
+
+const CURATED_OFFLINE_ENTITIES: Array<{
+  pattern: RegExp;
+  bossesOrCharacters: string[];
+  mechanics: string[];
+  metacriticScore?: number;
+  releaseYear?: number;
+}> = [
+  {
+    pattern: /dark souls\s*(ii|2)/i,
+    bossesOrCharacters: [
+      "Majula",
+      "Drangleic",
+      "Torreón de Hierro",
+      "Perseguidor",
+      "Vendrick",
+      "Caballero del Humo",
+      "Nashandra",
+    ],
+    mechanics: [
+      "Adaptabilidad",
+      "Memoria de Almas",
+      "Ascuas de la Adversidad",
+      "Power Stance",
+      "Estus",
+      "Hoguera",
+    ],
+    metacriticScore: 91,
+    releaseYear: 2014,
+  },
+  {
+    pattern: /bloodborne/i,
+    bossesOrCharacters: [
+      "Yharnam",
+      "Padre Gascoigne",
+      "Vicaria Amelia",
+      "Gehrman",
+      "Eileen la Cuervo",
+      "Bestia Clérigo",
+      "Rom la Araña Vacua",
+    ],
+    mechanics: [
+      "Viales de Sangre",
+      "Sistema Rally",
+      "Armas con Truco",
+      "Mazmorras del Cáliz",
+      "Lucidez",
+      "Sueño del Cazador",
+    ],
+    metacriticScore: 92,
+    releaseYear: 2015,
+  },
+  {
+    pattern: /monster hunter world/i,
+    bossesOrCharacters: [
+      "Astera",
+      "Rathalos",
+      "Anjanath",
+      "Nergigante",
+      "Zorah Magdaros",
+      "Kushala Daora",
+      "Deviljho",
+    ],
+    mechanics: [
+      "Lafarillos",
+      "Espada Larga",
+      "Espadón",
+      "Hacha Cargada",
+      "Felyne",
+      "Rango Maestro",
+    ],
+    metacriticScore: 90,
+    releaseYear: 2018,
+  },
+  {
+    pattern: /the witcher/i,
+    bossesOrCharacters: [
+      "Geralt de Rivia",
+      "Yennefer de Vengerberg",
+      "Ciri de Cintra",
+      "Jaskier",
+      "Nilfgaard",
+      "Kaer Morhen",
+      "Tissaia",
+    ],
+    mechanics: ["Líneas Temporales", "Ley de la Sorpresa", "Aretuza", "Cacería Salvaje", "Sodden"],
+    releaseYear: 2019,
+  },
+  {
+    pattern: /morbius/i,
+    bossesOrCharacters: [
+      "Michael Morbius",
+      "Milo Lucien",
+      "Martine Bancroft",
+      "Emil Nicholas",
+      "Adrian Toomes",
+      "Horizon Labs",
+    ],
+    mechanics: ["Ecolocalización", "Sangre Artificial", "Escena Poscréditos", "Sony Pictures"],
+    metacriticScore: 35,
+    releaseYear: 2022,
+  },
+  {
+    pattern: /cyberpunk\s*2077/i,
+    bossesOrCharacters: [
+      "Night City",
+      "Johnny Silverhand",
+      "Jackie Welles",
+      "Arasaka",
+      "Panam Palmer",
+      "Adam Smasher",
+    ],
+    mechanics: ["Netrunning", "Ciberware", "Braindance", "Relic", "Policía de Night City"],
+    metacriticScore: 86,
+    releaseYear: 2020,
+  },
+  {
+    pattern: /starfield/i,
+    bossesOrCharacters: [
+      "Nueva Atlántida",
+      "Constelación",
+      "Sarah Morgan",
+      "Vasco",
+      "Barrett",
+      "Sistemas Colonizados",
+    ],
+    mechanics: [
+      "Pantallas de Carga",
+      "Viaje Rápido",
+      "Constructor de Naves",
+      "Generación Procedural",
+      "Gravedad Cero",
+    ],
+    metacriticScore: 83,
+    releaseYear: 2023,
+  },
+];
 
 export function buildOfflineResearchDossier(title: string, mediaType: MediaType): ResearchDossier {
   const label = MEDIA_TYPE_LABELS[mediaType];
   const slug = encodeURIComponent(title.trim().replace(/\s+/g, "_"));
+  const curated = CURATED_OFFLINE_ENTITIES.find((c) => c.pattern.test(title));
+  const defaultEntities =
+    curated?.bossesOrCharacters ??
+    (mediaType === "videogame"
+      ? ["FromSoftware", "Bandai Namco", "Metacritic", "PlayStation", "Steam"]
+      : mediaType === "series"
+        ? ["Netflix", "Showrunner", "Temporada Uno", "Metacritic", "Hollywood"]
+        : ["Hollywood", "Taquilla", "Metacritic", "Imdb", "Poscréditos"]);
+  const defaultMechanics =
+    curated?.mechanics ??
+    (mediaType === "videogame"
+      ? ["Combate", "Exploración", "Progresión", "Jefes Finales"]
+      : mediaType === "series"
+        ? ["Escalada Narrativa", "Diálogos", "Montaje", "Cliffhanger"]
+        : ["Ritmo", "Fotografía", "Montaje", "Efectos Digitales"]);
 
   const factsByType: Record<MediaType, string[]> = {
     videogame: [
@@ -257,13 +432,17 @@ export function buildOfflineResearchDossier(title: string, mediaType: MediaType)
     mediaType,
     collectedAt: new Date().toISOString(),
     sourceEngine: "offline-mock",
+    ...(curated?.metacriticScore !== undefined ? { metacriticScore: curated.metacriticScore } : {}),
+    ...(curated?.releaseYear !== undefined ? { releaseYear: curated.releaseYear } : {}),
+    bossesOrCharacters: defaultEntities,
+    mechanics: defaultMechanics,
     summary: `${title} prometió marcar época como ${label.noun} de referencia, pero dividió a la comunidad entre aciertos puntuales y costuras imposibles de ignorar.`,
     facts: factsByType[mediaType],
     flaws: flawsByType[mediaType],
     controversies,
     memes: memesByType[mediaType],
     redeemingQualities: redeemingByType[mediaType],
-    footageQueries: buildDefaultFootageQueries(title, mediaType),
+    footageQueries: buildDefaultFootageQueries(title, mediaType, defaultEntities, defaultMechanics),
     sources: [
       {
         title: `${title} — Referencia enciclopédica`,
@@ -420,19 +599,80 @@ export class FirecrawlResearchAdapter {
       return buildOfflineResearchDossier(title, mediaType);
     }
 
+    let baseDossier: ResearchDossier | null = null;
     if (this.apiKey && this.apiKey.trim().length > 0) {
-      const firecrawlResult = await this.tryFirecrawl(title, mediaType, this.apiKey.trim());
-      if (firecrawlResult) {
-        return firecrawlResult;
+      baseDossier = await this.tryFirecrawl(title, mediaType, this.apiKey.trim());
+    }
+    if (!baseDossier) {
+      baseDossier = await this.tryWikipedia(title, mediaType);
+    }
+    if (!baseDossier) {
+      baseDossier = buildOfflineResearchDossier(title, mediaType);
+    }
+
+    const enrichment = await fetchGameResearchEnrichment(title, mediaType, {
+      fetchImpl: this.fetchImpl,
+      timeoutMs: Math.min(this.timeoutMs, 6000),
+    });
+    return this.mergeEnrichment(baseDossier, enrichment);
+  }
+
+  private mergeEnrichment(
+    dossier: ResearchDossier,
+    enrichment: Awaited<ReturnType<typeof fetchGameResearchEnrichment>>,
+  ): ResearchDossier {
+    // Infer metacritic score from Wikipedia facts if RAWG wasn't configured
+    let inferredMetacritic = enrichment.metacriticScore ?? dossier.metacriticScore;
+    if (inferredMetacritic === undefined) {
+      const joined = [dossier.summary, ...dossier.facts, ...dossier.redeemingQualities].join(" ");
+      const mcMatch = joined.match(
+        /(\d{2,3})\s*(?:\/|de)\s*100\b[^.]{0,40}metacritic|metacritic[^.]{0,40}(\d{2,3})\s*(?:\/|de)\s*100\b/i,
+      );
+      const rawNum = mcMatch?.[1] ?? mcMatch?.[2];
+      if (rawNum) {
+        const val = Number.parseInt(rawNum, 10);
+        if (val >= 0 && val <= 100) {
+          inferredMetacritic = val;
+        }
       }
     }
 
-    const wikiResult = await this.tryWikipedia(title, mediaType);
-    if (wikiResult) {
-      return wikiResult;
-    }
+    const bossesOrCharacters = dedupeStrings(
+      [...(enrichment.bossesOrCharacters ?? []), ...(dossier.bossesOrCharacters ?? [])],
+      10,
+    );
+    const mechanics = dedupeStrings(
+      [...(enrichment.mechanics ?? []), ...(dossier.mechanics ?? [])],
+      8,
+    );
+    const facts = dedupeStrings([...enrichment.facts, ...dossier.facts], 9);
+    const flaws = dedupeStrings([...enrichment.flaws, ...dossier.flaws], 8);
+    const redeemingQualities = dedupeStrings(
+      [...enrichment.redeemingQualities, ...(dossier.redeemingQualities ?? [])],
+      6,
+    );
+    const footageQueries = buildDefaultFootageQueries(
+      dossier.title,
+      dossier.mediaType,
+      bossesOrCharacters,
+      mechanics,
+    );
+    const sources = [...enrichment.sources, ...dossier.sources].slice(0, 8);
 
-    return buildOfflineResearchDossier(title, mediaType);
+    return ResearchDossierSchema.parse({
+      ...dossier,
+      ...(inferredMetacritic !== undefined ? { metacriticScore: inferredMetacritic } : {}),
+      ...(enrichment.userScore !== undefined ? { userScore: enrichment.userScore } : {}),
+      ...(enrichment.releaseYear !== undefined ? { releaseYear: enrichment.releaseYear } : {}),
+      ...(enrichment.priceUsd !== undefined ? { priceUsd: enrichment.priceUsd } : {}),
+      ...(bossesOrCharacters.length > 0 ? { bossesOrCharacters } : {}),
+      ...(mechanics.length > 0 ? { mechanics } : {}),
+      facts,
+      flaws,
+      redeemingQualities,
+      footageQueries,
+      sources,
+    });
   }
 
   private async tryFirecrawl(
