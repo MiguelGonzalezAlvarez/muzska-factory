@@ -2,11 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  EmotionRefSchema,
+  FormatModeSchema,
   MIN_PRODUCTION_DURATION_SECONDS,
   MediaPipelineManifestSchema,
   MuzskaStyleDNASchema,
+  PolaritySchema,
   ResearchDossierSchema,
   ScriptDocumentSchema,
+  ShotBeatSchema,
   TransitionTypeSchema,
   VideoJobRequestSchema,
   VisualEffectSchema,
@@ -319,5 +323,97 @@ describe("@muzska/contracts schemas", () => {
     expect(manifest.scenes[0]?.editorialNote).toContain("70 euros");
     expect(manifest.scenes[1]?.hyperFrameOverlay.type).toBe("punchline-card");
     expect(manifest.scenes[2]?.hyperFrameOverlay.type).toBe("vision-sidebar");
+  });
+
+  test("v7 formatMode, polarity, emotionRef, shotBeats, and structured research fields validate", () => {
+    expect(FormatModeSchema.parse("essay")).toBe("essay");
+    expect(PolaritySchema.parse("praise")).toBe("praise");
+    expect(EmotionRefSchema.parse("sarcastic")).toBe("sarcastic");
+    expect(
+      ShotBeatSchema.parse({
+        query: "Bloodborne Father Gascoigne boss fight no commentary",
+        durationSeconds: 3.5,
+        purpose: "boss combat highlight",
+      }).durationSeconds,
+    ).toBe(3.5);
+
+    const dossier = ResearchDossierSchema.parse({
+      title: "Bloodborne",
+      mediaType: "videogame",
+      collectedAt: new Date().toISOString(),
+      sourceEngine: "firecrawl",
+      summary: "Obra maestra gótica de FromSoftware en Yharnam.",
+      facts: ["Lanzado en 2015 en exclusiva para PS4."],
+      flaws: ["Frame pacing irregular a 30 fps."],
+      controversies: ["Sin parche oficial a 60 fps ni versión de PC."],
+      memes: ["Fear the Old Blood."],
+      redeemingQualities: ["Combate agresivo con Rally y Trick Weapons."],
+      metacriticScore: 92,
+      userScore: 8.9,
+      releaseYear: 2015,
+      priceUsd: 19.99,
+      bossesOrCharacters: ["Father Gascoigne", "Lady Maria", "Gehrman"],
+      mechanics: ["Rally system", "Trick Weapons", "Quicksilver parry"],
+      footageQueries: ["Bloodborne Yharnam gameplay no commentary"],
+      sources: [],
+    });
+    expect(dossier.metacriticScore).toBe(92);
+    expect(dossier.bossesOrCharacters).toContain("Father Gascoigne");
+
+    const script = ScriptDocumentSchema.parse({
+      jobId: "job-v7",
+      title: "Bloodborne",
+      mediaType: "videogame",
+      styleVersion: "v1",
+      generatedAt: new Date().toISOString(),
+      formatMode: "essay",
+      polarity: "praise",
+      totalWordCount: 2500,
+      totalEstimatedSeconds: 780,
+      acts: [
+        {
+          actNumber: 1,
+          id: "cold-open-hook",
+          title: "Cold Open",
+          estimatedSeconds: 780,
+          scenes: [
+            {
+              sceneId: "s1",
+              actNumber: 1,
+              narration: "Yharnam te recibe a hostias.",
+              estimatedSeconds: 780,
+              wordCount: 2500,
+              visualCue: "Fast cut montage",
+              hyperFrameOverlay: {
+                type: "receipt-card",
+                text: "METACRITIC: 92",
+              },
+              sfxCue: "censor-beep",
+              bRollQuery: "Bloodborne Central Yharnam no commentary",
+              pacingNote: "essay-praise",
+              emotionRef: "hype",
+              shotBeats: [
+                { query: "Bloodborne Central Yharnam no commentary", durationSeconds: 3.0 },
+                {
+                  query: "Bloodborne Saw Cleaver trick weapon no commentary",
+                  durationSeconds: 3.5,
+                },
+              ],
+              receiptSourceUrl: "https://www.metacritic.com/game/bloodborne/",
+              censorBeepAtEnd: true,
+            },
+          ],
+        },
+      ],
+      trollScore: {
+        score: "92 viales de sangre sobre 10",
+        verdictLine: "Obra maestra a 30 fps con hipo.",
+      },
+    });
+    expect(script.formatMode).toBe("essay");
+    expect(script.polarity).toBe("praise");
+    expect(script.acts[0]?.scenes[0]?.emotionRef).toBe("hype");
+    expect(script.acts[0]?.scenes[0]?.shotBeats).toHaveLength(2);
+    expect(script.acts[0]?.scenes[0]?.censorBeepAtEnd).toBe(true);
   });
 });

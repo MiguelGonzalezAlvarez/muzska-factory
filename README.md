@@ -8,17 +8,17 @@
 
 ## Highlights
 
-- **Mastra-Inspired 8-Stage Factory Pipeline (`@muzska/factory`):** `Intake -> StyleLoad -> DeepResearch -> ScriptGeneration -> ChampionChallengerEval -> AssetProduction -> VideoRender -> QualityGate` with persisted run artifacts (`.factory/runs/<runId>/`), retries, and human-in-the-loop approval gates.
-- **ML-Lifecycle Model & Style Registry (`@muzska/registry`):** Versioned Muzska89 Style DNA (`v1`, `v2`, ...) with `@champion`, `@challenger`, and `@archived` tags, deterministic + LLM-assisted fidelity scoring, automated promotion gates, instant rollback, and production feedback loops.
-- **8-Tool Media Production Stack (`services/media-engine`):**
-  1. **`yt-dlp`** — Ingests reference Muzska89 videos for style study and B-roll gameplay/trailer clips.
+- **Mastra-Inspired 8-Stage Factory Pipeline (`@muzska/factory`):** `Intake -> StyleLoad -> DeepResearch -> ScriptGeneration -> ChampionChallengerEval -> AssetProduction -> VideoRender -> QualityGate` with persisted run artifacts (`.factory/runs/<runId>/`), multi-source research (**Fandom MediaWiki / RAWG / Steam Reviews / Wikipedia**), a tiered LLM brain (**Gemini → OpenRouter → local Ollama**), Format & Polarity routing (`essay` vs `short_pap` / `long_pap` / `dialogue_skit`), and fast `shotBeats` EDLs.
+- **ML-Lifecycle Model & Style Registry (`@muzska/registry`):** Versioned Muzska89 Style DNA (`v1`, `v2`, ...) with `@champion`, `@challenger`, and `@archived` tags, empirical `n=20` similarity scoring, automated **Tetris-Swap** & fake-receipt/spoken-BEEP forensic gates, promotion gates, instant rollback, and production feedback loops.
+- **Pro CPU-First Media Production Stack (`services/media-engine`):**
+  1. **`yt-dlp` + PySceneDetect + OpenCV anti-splitscreen** — Clean `no commentary` gameplay ingestion, watermark/split-screen rejection, and fast multi-shot `shotBeats` cutting (`8–16 CPM`).
   2. **`faster-whisper`** — Fast transcription of reference videos into timestamped JSON/SRT.
-  3. **`Firecrawl`** — Deep web research adapter (facts, flaws, controversies, memes, footage queries) with Wikipedia & deterministic offline fallbacks.
-  4. **`video-use`** — Prompt-driven footage selector & scene cutter mapping script cues to clips.
-  5. **`auto-editor`** — Strips dead pauses (`>220ms`) for snappy Muzska-style comedic pacing.
-  6. **`HyperFrames`** — Generates crisp motion graphics, `"PONIENDO A PARIR"` title cards, sarcastic popups, and troll scorecards.
-  7. **`WhisperX`** — Word-level synced `.ass`/`.srt` karaoke captions.
-  8. **`FFmpeg`** — Final 1080p / 4K H.264 + AAC compositor with audio ducking and loudness normalization.
+  3. **`Firecrawl` + Fandom/RAWG/Steam** — Structured game/series/movie research (bosses, mechanics, verified Metacritic/release facts, flaws, memes) with deterministic offline fallbacks.
+  4. **`video-use` + `shotBeats`** — Prompt-driven footage selector & scene cutter mapping script cues to unique clips.
+  5. **`auto-editor`** — Gentle pause trimming preserving real Muzska89 comedic dead-air beats (`maxPauseMs: 2500`).
+  6. **`HyperFrames`** — Raw YouTube overlays (`punchline-card`, `receipt-card`, `vision-sidebar`, Impact-style titles) with zero burned-in Spanish VO subtitles by default.
+  7. **Incompetech Stereo BGM + `pedalboard`/FFmpeg Vocal EQ Mastering** — Real CC-BY 4.0 stereo genre-switching music beds, vocal de-mud/presence EQ (`-3 dB @ 320 Hz`, `+4 dB @ 3.2 kHz`, `+2.5 dB @ 6.5 kHz`), dynamic `LRA=11 / -12 LUFS` mastering, and audio-only `1 kHz` `censor-beep` splices.
+  8. **`FFmpeg` + Local Voice Cloning (`F5-Spanish` / `XTTS-v2`)** — Final 1080p / 4K H.264 + 48 kHz AAC compositor with multi-emotion voice ref routing and automatic `auto` provider detection.
 - **Modern Bun Toolchain:** Fast workspaces, native `bun test`, strict TypeScript (`tsc --noEmit`), and Biome (`bun run lint`, `bun run fmt`, `bun run check`).
 
 ---

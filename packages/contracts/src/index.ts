@@ -106,6 +106,12 @@ export const ResearchDossierSchema = z.object({
   controversies: z.array(z.string().min(1)),
   memes: z.array(z.string().min(1)),
   redeemingQualities: z.array(z.string().min(1)).optional().default([]),
+  metacriticScore: z.number().min(0).max(100).optional(),
+  userScore: z.number().min(0).max(10).optional(),
+  releaseYear: z.number().int().optional(),
+  priceUsd: z.number().nonnegative().optional(),
+  bossesOrCharacters: z.array(z.string()).optional(),
+  mechanics: z.array(z.string()).optional(),
   footageQueries: z.array(z.string().min(1)).min(1),
   sources: z.array(ResearchSourceSchema),
 });
@@ -147,6 +153,22 @@ export const VisualEffectSchema = z.enum([
 ]);
 export type VisualEffect = z.infer<typeof VisualEffectSchema>;
 
+export const FormatModeSchema = z.enum(["essay", "short_pap", "long_pap", "dialogue_skit"]);
+export type FormatMode = z.infer<typeof FormatModeSchema>;
+
+export const PolaritySchema = z.enum(["praise", "mixed", "roast"]);
+export type Polarity = z.infer<typeof PolaritySchema>;
+
+export const EmotionRefSchema = z.enum(["calm", "sarcastic", "hype", "rant", "whisper", "deadpan"]);
+export type EmotionRef = z.infer<typeof EmotionRefSchema>;
+
+export const ShotBeatSchema = z.object({
+  query: z.string().min(1),
+  durationSeconds: z.number().positive(),
+  purpose: z.string().optional(),
+});
+export type ShotBeat = z.infer<typeof ShotBeatSchema>;
+
 export const HyperFrameOverlaySchema = z.object({
   type: HyperFrameOverlayTypeSchema,
   text: z.string(),
@@ -171,6 +193,10 @@ export const ScriptSceneSchema = z.object({
   bRollQuery: z.string().min(1),
   pacingNote: z.string().min(1),
   musicMood: z.string().optional(),
+  emotionRef: EmotionRefSchema.optional(),
+  shotBeats: z.array(ShotBeatSchema).optional(),
+  receiptSourceUrl: z.string().url().optional(),
+  censorBeepAtEnd: z.boolean().optional(),
   transitionIn: TransitionTypeSchema.optional(),
   visualEffect: VisualEffectSchema.optional(),
 });
@@ -192,6 +218,8 @@ export const ScriptDocumentSchema = z.object({
   styleVersion: z.string().min(1),
   generatedAt: z.string().min(1),
   generationMode: z.enum(["llm", "deterministic-fallback"]).optional(),
+  formatMode: FormatModeSchema.optional(),
+  polarity: PolaritySchema.optional(),
   totalWordCount: z.number().int().nonnegative(),
   totalEstimatedSeconds: z.number().nonnegative(),
   acts: z.array(ScriptActSchema).min(1),
@@ -293,6 +321,10 @@ export const MediaManifestSceneSchema = z.object({
   hyperFrameOverlay: HyperFrameOverlaySchema,
   musicMood: z.string().optional(),
   editorialNote: z.string().optional(),
+  emotionRef: EmotionRefSchema.optional(),
+  shotBeats: z.array(ShotBeatSchema).optional(),
+  receiptSourceUrl: z.string().url().optional(),
+  censorBeepAtEnd: z.boolean().optional(),
   transitionIn: TransitionTypeSchema.optional(),
   visualEffect: VisualEffectSchema.optional(),
 });
