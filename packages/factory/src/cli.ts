@@ -30,6 +30,7 @@ export interface ProduceCliCommand {
   voiceProvider?: VoiceProvider;
   voiceRef?: string;
   voiceRefText?: string;
+  scriptFile?: string;
   captions: boolean;
   autoApprove: boolean;
   dryRun: boolean;
@@ -86,6 +87,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
     let voiceProvider: VoiceProvider | undefined;
     let voiceRef: string | undefined;
     let voiceRefText: string | undefined;
+    let scriptFile: string | undefined;
     let captions = false;
     let autoApprove = true;
     let dryRun = false;
@@ -127,6 +129,10 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
         const val = args[++i];
         if (!val) throw new Error("--voice-ref-text requires text or a file path");
         voiceRefText = val;
+      } else if (arg === "--script-file") {
+        const val = args[++i];
+        if (!val) throw new Error("--script-file requires a path to a ScriptDocument JSON file");
+        scriptFile = val;
       } else if (arg === "--captions") {
         captions = true;
       } else if (arg === "--auto") {
@@ -163,6 +169,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
       ...(voiceProvider ? { voiceProvider } : {}),
       ...(voiceRef ? { voiceRef } : {}),
       ...(voiceRefText ? { voiceRefText } : {}),
+      ...(scriptFile ? { scriptFile } : {}),
       captions,
       autoApprove,
       dryRun,
@@ -294,6 +301,7 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
       workspaceRoot,
       autoApprove: parsed.autoApprove,
       captions: parsed.captions,
+      scriptFile: parsed.scriptFile,
       onEvent: parsed.json
         ? undefined
         : (event) => {

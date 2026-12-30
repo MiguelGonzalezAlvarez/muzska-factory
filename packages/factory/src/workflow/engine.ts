@@ -34,6 +34,7 @@ import {
   RenderTimeoutError,
   buildMediaManifest,
 } from "../adapters/media-bridge.ts";
+import { prepareTtsNarration } from "../agents/phonetics.ts";
 import {
   DEFAULT_MUZSKA_STYLE_DNA,
   MuzskaScriptwriter,
@@ -160,6 +161,7 @@ export interface FactoryEngineOptions {
   approvalGates?: FactoryStage[];
   autoApprove?: boolean;
   captions?: boolean;
+  scriptFile?: string;
   onApprovalRequired?: ApprovalHandler;
   onEvent?: (event: TelemetryEvent) => void;
   researchAdapter?: FirecrawlResearchAdapter;
@@ -258,6 +260,7 @@ export class MuzskaFactoryEngine {
   private readonly approvalGates: Set<FactoryStage>;
   private readonly autoApprove: boolean;
   private readonly captions: boolean;
+  private readonly scriptFile?: string;
   private readonly onApprovalRequired?: ApprovalHandler;
   private readonly onEvent?: (event: TelemetryEvent) => void;
 
@@ -284,6 +287,7 @@ export class MuzskaFactoryEngine {
     this.approvalGates = new Set<FactoryStage>(options.approvalGates ?? ["AssetProduction"]);
     this.autoApprove = options.autoApprove ?? false;
     this.captions = options.captions ?? false;
+    this.scriptFile = options.scriptFile ? resolve(options.scriptFile) : undefined;
     this.onApprovalRequired = options.onApprovalRequired;
     this.onEvent = options.onEvent;
 
@@ -483,17 +487,34 @@ export class MuzskaFactoryEngine {
         if (!artifacts.researchDossier || !artifacts.styleDna) {
           throw new Error("Missing researchDossier or styleDna before ScriptGeneration");
         }
-        const writer =
-          this.scriptwriter ??
-          new MuzskaScriptwriter({
-            forceDeterministic: request.dryRun,
-            ...this.scriptwriterOptions,
-          });
         const scriptStart = Date.now();
-        const script = await writer.generate(artifacts.researchDossier, artifacts.styleDna, {
-          jobId: runId,
-          minDurationMinutes: request.minDurationMinutes,
-        });
+        let script: ScriptDocument;
+        if (this.scriptFile) {
+          const rawJson = JSON.parse(await readFile(this.scriptFile, "utf8")) as unknown;
+          const parsed = ScriptDocumentSchema.parse(rawJson);
+          script = {
+            ...parsed,
+            jobId: runId,
+            acts: parsed.acts.map((act) => ({
+              ...act,
+              scenes: act.scenes.map((scene) => ({
+                ...scene,
+                ttsNarration: scene.ttsNarration ?? prepareTtsNarration(scene.narration),
+              })),
+            })),
+          };
+        } else {
+          const writer =
+            this.scriptwriter ??
+            new MuzskaScriptwriter({
+              forceDeterministic: request.dryRun,
+              ...this.scriptwriterOptions,
+            });
+          script = await writer.generate(artifacts.researchDossier, artifacts.styleDna, {
+            jobId: runId,
+            minDurationMinutes: request.minDurationMinutes,
+          });
+        }
         artifacts.script = script;
         const scriptDurationMs = Date.now() - scriptStart;
         state.artifactPaths.scriptGenerationLatencyMs = String(scriptDurationMs);
