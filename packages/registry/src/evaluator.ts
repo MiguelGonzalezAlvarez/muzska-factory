@@ -199,6 +199,245 @@ const STRUCTURAL_ARCHETYPES: Array<{ name: string; keywords: string[] }> = [
   },
 ];
 
+const GENERIC_PROPER_NOUN_STOPLIST = new Set<string>([
+  // Recycled Muzska meme corpses / Spanish generic tropes
+  "timmy",
+  "denis",
+  "benidorm",
+  "hacienda",
+  "viva piñata",
+  "viva",
+  "piñata",
+  "youtube",
+  "metacritic",
+  "opencritic",
+  "wikipedia",
+  "poniendo a parir",
+  "poniendo",
+  "parir",
+  "internet",
+  "netflix",
+  "twitch",
+  "twitter",
+  "reddit",
+  "google",
+  "spotify",
+  "inception",
+  "viejuno",
+  "viejuno vision",
+  "rabovision",
+  // Common Spanish capitalized sentence starters / discourse markers
+  "bueno",
+  "mira",
+  "pero",
+  "sin",
+  "embargo",
+  "spoiler",
+  "spoilers",
+  "tranquilo",
+  "tranquilos",
+  "claro",
+  "bravo",
+  "gracias",
+  "hola",
+  "chicos",
+  "dios",
+  "dios mío",
+  "uno",
+  "dos",
+  "tres",
+  "cuatro",
+  "cinco",
+  "nota",
+  "editor",
+  "capítulo",
+  "bloque",
+  "tramo",
+  "acto",
+  "escena",
+  "resumen",
+  "conclusión",
+  "veredicto",
+  "marketing",
+  "tráiler",
+  "tráilers",
+  "gameplay",
+  "hype",
+  "humo",
+  "caos",
+  "cine",
+  "serie",
+  "película",
+  "videojuego",
+  "juego",
+  "juegos",
+  "nivel",
+  "imparible",
+  "día",
+  "parche",
+  "españa",
+  "europa",
+  "américa",
+  "lunes",
+  "agosto",
+  "navidad",
+]);
+
+const SPOKEN_BEEP_REGEX = /(?:\[beep\]|\bbeep\b)/i;
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+interface TetrisSwapStats {
+  totalScenes: number;
+  specificScenes: number;
+  agnosticScenes: number;
+  agnosticRatio: number;
+  detectedEntities: string[];
+}
+
+function analyzeTetrisSwap(script: ScriptDocument, scenes: ScriptScene[]): TetrisSwapStats {
+  if (scenes.length === 0) {
+    return {
+      totalScenes: 0,
+      specificScenes: 0,
+      agnosticScenes: 0,
+      agnosticRatio: 0,
+      detectedEntities: [],
+    };
+  }
+
+  const titleNormalized = normalizeForSearch(script.title);
+  const titleWords = new Set<string>(tokenizeWords(script.title).filter((w) => w.length >= 2));
+  const titleRegex =
+    script.title.trim().length > 0 ? new RegExp(escapeRegExp(script.title.trim()), "gi") : null;
+
+  const detectedEntities = new Set<string>();
+  let specificScenes = 0;
+
+  for (const scene of scenes) {
+    // Strip the subject title (simulating swapping the title for "Tetris")
+    const stripped = titleRegex ? scene.narration.replace(titleRegex, " Tetris ") : scene.narration;
+
+    let sceneIsSpecific = false;
+
+    // Split into sentences so sentence-initial capitalization isn't mistaken for a proper noun
+    const sentences = stripped.split(/(?:[.!?¡¿…\n]+|—\s*)/);
+    for (const rawSentence of sentences) {
+      const sentence = rawSentence.trim();
+      if (!sentence) continue;
+
+      // 1. Multi-word capitalized proper noun phrases anywhere (e.g. "Father Gascoigne", "Torre de Heide", "Hunter's Dream")
+      const multiWordMatches = sentence.matchAll(
+        /\b(\p{Lu}[\p{Ll}'’]{2,}(?:\s+(?:de|del|la|las|los|el|of|the|and)?\s*\p{Lu}[\p{Ll}'’]{2,})+)\b/gu,
+      );
+      for (const match of multiWordMatches) {
+        const entity = match[1]?.trim() ?? "";
+        const norm = normalizeForSearch(entity);
+        if (
+          norm &&
+          norm !== "tetris" &&
+          norm !== titleNormalized &&
+          !GENERIC_PROPER_NOUN_STOPLIST.has(norm)
+        ) {
+          const words = tokenizeWords(norm);
+          const nonTitleWords = words.filter(
+            (w) => w !== "tetris" && !titleWords.has(w) && !GENERIC_PROPER_NOUN_STOPLIST.has(w),
+          );
+          if (nonTitleWords.length > 0) {
+            sceneIsSpecific = true;
+            detectedEntities.add(entity);
+          }
+        }
+      }
+
+      // 2. Mid-sentence capitalized proper nouns (skip the very first word of each sentence)
+      const withoutFirstWord = sentence.replace(/^["«“(\s]*[\p{L}\p{N}'’-]+/u, "");
+      const singleWordMatches = withoutFirstWord.matchAll(/\b(\p{Lu}\p{Ll}{2,})\b/gu);
+      for (const match of singleWordMatches) {
+        const entity = match[1]?.trim() ?? "";
+        const norm = normalizeForSearch(entity);
+        if (
+          norm &&
+          norm !== "tetris" &&
+          norm !== titleNormalized &&
+          !titleWords.has(norm) &&
+          !GENERIC_PROPER_NOUN_STOPLIST.has(norm)
+        ) {
+          sceneIsSpecific = true;
+          detectedEntities.add(entity);
+        }
+      }
+    }
+
+    // 3. Concrete domain technical measurements (e.g., "30 fps", "2.69 GB", "frame-pacing") excluding fabricated "48 GB"
+    const techMatches = stripped.matchAll(
+      /\b(\d+(?:[.,]\d+)?\s*(?:fps|hz|gb|mb|ms)|frame-pacing|i-frames)\b/gi,
+    );
+    for (const match of techMatches) {
+      const token = normalizeForSearch(match[1] ?? "");
+      if (token && token !== "48 gb") {
+        sceneIsSpecific = true;
+        detectedEntities.add(match[1] ?? token);
+      }
+    }
+
+    if (sceneIsSpecific) {
+      specificScenes += 1;
+    }
+  }
+
+  const agnosticScenes = scenes.length - specificScenes;
+  const agnosticRatio = round4(agnosticScenes / scenes.length);
+
+  return {
+    totalScenes: scenes.length,
+    specificScenes,
+    agnosticScenes,
+    agnosticRatio,
+    detectedEntities: [...detectedEntities].slice(0, 20),
+  };
+}
+
+interface FakeReceiptAndBeepStats {
+  spokenBeepScenes: string[];
+  fakeAliensReceiptScenes: string[];
+}
+
+function detectFakeReceiptsAndSpokenBeep(
+  script: ScriptDocument,
+  scenes: ScriptScene[],
+): FakeReceiptAndBeepStats {
+  const spokenBeepScenes: string[] = [];
+  const fakeAliensReceiptScenes: string[] = [];
+  const titleIsAliens = normalizeForSearch(script.title).includes("aliens");
+
+  for (const scene of scenes) {
+    if (scene.ttsNarration && SPOKEN_BEEP_REGEX.test(scene.ttsNarration)) {
+      spokenBeepScenes.push(scene.sceneId);
+    }
+
+    if (!titleIsAliens && scene.hyperFrameOverlay.type === "receipt-card") {
+      const combinedReceipt = normalizeForSearch(
+        [
+          scene.hyperFrameOverlay.text,
+          scene.hyperFrameOverlay.subtext ?? "",
+          scene.hyperFrameOverlay.score ?? "",
+          scene.hyperFrameOverlay.badge ?? "",
+        ].join(" "),
+      );
+      const has48 = /\b48\b/.test(combinedReceipt);
+      const has39 = /\b3[.,]9\b/.test(combinedReceipt);
+      if (has48 && has39) {
+        fakeAliensReceiptScenes.push(scene.sceneId);
+      }
+    }
+  }
+
+  return { spokenBeepScenes, fakeAliensReceiptScenes };
+}
+
 const PLAIN_NUMERIC_SCORE_REGEX = /^\s*\d+(?:[.,]\d+)?\s*(?:\/|de|sobre)\s*10\s*$/i;
 
 const WEIGHTS = {
@@ -575,7 +814,11 @@ function scoreVisualCueDensity(
   const overlayTextUniqueness = hyperFrameCount > 0 ? uniqueOverlayTexts.size / hyperFrameCount : 0;
   const overlayTextScore = clamp01(overlayTextUniqueness / 0.8);
   const sfxDiversityScore = clamp01(distinctSfx.size / 4);
-  const bRollDiversityScore = clamp01(distinctBRoll.size / 6);
+  const minDistinctBRoll = totalEstimatedSeconds >= 720 || scenes.length >= 20 ? 8 : 6;
+  const bRollUniquenessRatio = scenes.length > 0 ? distinctBRoll.size / scenes.length : 0;
+  const bRollCountScore = clamp01(distinctBRoll.size / minDistinctBRoll);
+  const bRollUniquenessScore = clamp01(bRollUniquenessRatio / 0.4);
+  const bRollDiversityScore = bRollCountScore * 0.5 + bRollUniquenessScore * 0.5;
 
   // Empirical n=20 Muzska89 editing authenticity sub-score
   const hardCutRatio = scenes.length > 0 ? hardOrCleanCutCount / scenes.length : 0;
@@ -609,8 +852,15 @@ function scoreVisualCueDensity(
   if (distinctSfx.size < 4) {
     notes.push(`Low sfxCue diversity: ${distinctSfx.size} distinct cues (target >= 4).`);
   }
-  if (distinctBRoll.size < 6) {
-    notes.push(`Low bRollQuery diversity: ${distinctBRoll.size} distinct queries (target >= 6).`);
+  if (distinctBRoll.size < minDistinctBRoll) {
+    notes.push(
+      `Low bRollQuery diversity: ${distinctBRoll.size} distinct queries (target >= ${minDistinctBRoll}).`,
+    );
+  }
+  if (scenes.length > 0 && bRollUniquenessRatio < 0.4) {
+    notes.push(
+      `Low bRollQuery uniqueness: ${(bRollUniquenessRatio * 100).toFixed(1)}% (${distinctBRoll.size}/${scenes.length} scenes; target >= 40%).`,
+    );
   }
   if (receiptCardCount === 0) {
     notes.push("Missing receipt-card evidence cutaways (present in 19/20 real Muzska89 videos).");
@@ -665,6 +915,9 @@ function scoreVisualCueDensity(
 function scoreAntiSlop(
   fullNarration: string,
   repetition: RepetitionStats,
+  tetrisSwap: TetrisSwapStats,
+  forensicBugs: FakeReceiptAndBeepStats,
+  scriptTitle: string,
   mediaType: MediaType,
   cartoonBloatCount: number,
   cartoonBloatDetails: string[],
@@ -762,6 +1015,33 @@ function scoreAntiSlop(
         `Anti-cartoon-bloat hard gate failed: ${cartoonBloatCount} forbidden 0/20 VFX/transitions (${cartoonBloatDetails.join(", ")}).`,
       );
     }
+  }
+  if (forensicBugs.spokenBeepScenes.length > 0) {
+    penalty += forensicBugs.spokenBeepScenes.length * 0.3;
+    notes.push(
+      `Spoken-"BEEP" defect in ttsNarration on scene(s): ${forensicBugs.spokenBeepScenes.join(", ")}.`,
+    );
+    failures.push(
+      `Spoken-BEEP hard gate failed: literal "BEEP" in ttsNarration (${forensicBugs.spokenBeepScenes.join(", ")}); strip from TTS and use audio-only censorBeepAtEnd.`,
+    );
+  }
+  if (forensicBugs.fakeAliensReceiptScenes.length > 0) {
+    penalty += forensicBugs.fakeAliensReceiptScenes.length * 0.35;
+    notes.push(
+      `Fake-receipt defect: hardcoded Aliens: Colonial Marines score (48 / 3.9) on "${scriptTitle}" in ${forensicBugs.fakeAliensReceiptScenes.join(", ")}.`,
+    );
+    failures.push(
+      `Fake-receipt hard gate failed: receipt-card shows 48 / 3.9 on non-Aliens title "${scriptTitle}" (${forensicBugs.fakeAliensReceiptScenes.join(", ")}).`,
+    );
+  }
+  if (tetrisSwap.totalScenes >= 4 && tetrisSwap.agnosticRatio > 0.65) {
+    penalty += (tetrisSwap.agnosticRatio - 0.65) * 1.5;
+    notes.push(
+      `Tetris-Swap Test failed: ${(tetrisSwap.agnosticRatio * 100).toFixed(1)}% of scenes (${tetrisSwap.agnosticScenes}/${tetrisSwap.totalScenes}) are game-agnostic (> 65% threshold).`,
+    );
+    failures.push(
+      `Tetris-Swap hard gate failed: ${(tetrisSwap.agnosticRatio * 100).toFixed(1)}% of scenes remain title-agnostic (> 65% allowed).`,
+    );
   }
   if (manifest) {
     if (manifest.captions.enabled || manifest.captions.burnIn) {
@@ -882,6 +1162,8 @@ export function evaluateScript(
 
   const fullNarration = scenes.map((s) => s.narration).join(" ");
   const repetition = analyzeRepetition(scenes);
+  const tetrisSwap = analyzeTetrisSwap(script, scenes);
+  const forensicBugs = detectFakeReceiptsAndSpokenBeep(script, scenes);
 
   const durationResult = scoreDurationCompliance(
     script,
@@ -905,6 +1187,9 @@ export function evaluateScript(
   const antiSlopResult = scoreAntiSlop(
     fullNarration,
     repetition,
+    tetrisSwap,
+    forensicBugs,
+    script.title,
     script.mediaType,
     visualResult.cartoonBloatCount,
     visualResult.cartoonBloatDetails,
