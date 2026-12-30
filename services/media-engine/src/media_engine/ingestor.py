@@ -172,9 +172,11 @@ class MediaIngestor:
         out_tmpl = self._safe_output_template(f"broll_{query.strip()}")
 
         match_clauses = [f"duration <= {max_duration_seconds}"]
-        if enforce_clean_filter:
-            for kw in BANNED_TITLE_KEYWORDS:
-                match_clauses.append(f"title !*={kw}")
+        if enforce_clean_filter and BANNED_TITLE_KEYWORDS:
+            import re
+
+            banned_pattern = "|".join(re.escape(kw) for kw in BANNED_TITLE_KEYWORDS)
+            match_clauses.append(f'title !~= "(?i)({banned_pattern})"')
         match_filter_expr = " & ".join(match_clauses)
 
         def _build_cmd(section: str | None) -> list[str]:
