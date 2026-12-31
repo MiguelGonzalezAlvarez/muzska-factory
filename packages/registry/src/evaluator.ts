@@ -7,6 +7,7 @@ import {
   type MediaPipelineManifest,
   type MediaType,
   type MuzskaStyleDNA,
+  type ReferenceBlueprint,
   type ScriptDocument,
   type ScriptScene,
 } from "@muzska/contracts";
@@ -30,6 +31,8 @@ export interface EvaluateScriptOptions {
   styleDna?: MuzskaStyleDNA;
   /** Optional rendered/planned MediaPipelineManifest for zero-subtitle and pause-preservation checks */
   manifest?: MediaPipelineManifest;
+  /** Optional empirical reference blueprint (from `media-engine study`) for pacing-delta validation */
+  referenceBlueprint?: ReferenceBlueprint;
   minDurationSeconds?: number;
   minWordCount?: number;
   maxVisualCueIntervalSeconds?: number;
@@ -722,6 +725,7 @@ function scoreVisualCueDensity(
   scenes: ScriptScene[],
   totalEstimatedSeconds: number,
   maxIntervalSeconds: number,
+  referenceBlueprint?: ReferenceBlueprint,
 ): VisualEditingMetrics {
   const notes: string[] = [];
 
@@ -884,6 +888,57 @@ function scoreVisualCueDensity(
     );
   }
 
+  // joyus22 Iter-1: Reference Blueprint pacing-delta check (when provided)
+  let blueprintDeltaAdjustment = 0;
+  if (referenceBlueprint && totalEstimatedSeconds > 0) {
+    const totalCuts = scenes.reduce(
+      (sum, scene) =>
+        sum + (scene.shotBeats && scene.shotBeats.length > 0 ? scene.shotBeats.length : 1),
+      0,
+    );
+    const impliedCpm = totalCuts / (totalEstimatedSeconds / 60);
+    const refCpm = referenceBlueprint.cutsPerMinute;
+    const cpmDelta = impliedCpm - refCpm;
+    const relativeError = refCpm > 0 ? Math.abs(cpmDelta) / refCpm : 0;
+
+    if (relativeError <= 0.35) {
+      blueprintDeltaAdjustment = 0.04;
+      notes.push(
+        `Blueprint pacing on-target: implied ${impliedCpm.toFixed(1)} CPM vs reference ${refCpm.toFixed(1)} CPM (delta ${cpmDelta >= 0 ? "+" : ""}${cpmDelta.toFixed(1)} CPM).`,
+      );
+    } else if (relativeError > 0.6) {
+      blueprintDeltaAdjustment = -Math.min(0.12, (relativeError - 0.5) * 0.2);
+      notes.push(
+        `Blueprint pacing off-target: implied ${impliedCpm.toFixed(1)} CPM vs reference ${refCpm.toFixed(1)} CPM (delta ${cpmDelta >= 0 ? "+" : ""}${cpmDelta.toFixed(1)} CPM; >60% off).`,
+      );
+    } else {
+      notes.push(
+        `Blueprint pacing delta: implied ${impliedCpm.toFixed(1)} CPM vs reference ${refCpm.toFixed(1)} CPM (delta ${cpmDelta >= 0 ? "+" : ""}${cpmDelta.toFixed(1)} CPM).`,
+      );
+    }
+  }
+
+  // joyus22 Iter-1: Short-clip candidate count check (backwards-compatible when omitted)
+  let shortCandidateAdjustment = 0;
+  const hasExplicitShortFlags = scenes.some((s) => s.shortClipCandidate !== undefined);
+  if (hasExplicitShortFlags || referenceBlueprint) {
+    const shortCandidateCount = scenes.filter((s) => s.shortClipCandidate === true).length;
+    if (shortCandidateCount === 0) {
+      notes.push(
+        "Short-candidate check: 0 shortClipCandidate scenes marked (target 3-5 high-punch scenes for Shorts export).",
+      );
+    } else if (shortCandidateCount > 8) {
+      shortCandidateAdjustment = -0.05;
+      notes.push(
+        `Short-candidate check: ${shortCandidateCount} shortClipCandidate scenes marked (> 8 max; keep 3-5 strongest beats).`,
+      );
+    } else {
+      notes.push(
+        `Short-candidate check healthy: ${shortCandidateCount} shortClipCandidate scene(s) marked (target 3-5).`,
+      );
+    }
+  }
+
   const score = round4(
     clamp01(
       intervalScore * 0.35 +
@@ -892,7 +947,9 @@ function scoreVisualCueDensity(
         overlayTextScore * 0.08 +
         sfxDiversityScore * 0.07 +
         bRollDiversityScore * 0.05 +
-        authenticEditingScore * 0.25,
+        authenticEditingScore * 0.25 +
+        blueprintDeltaAdjustment +
+        shortCandidateAdjustment,
     ),
   );
 
@@ -1183,6 +1240,7 @@ export function evaluateScript(
     scenes,
     script.totalEstimatedSeconds,
     maxVisualCueIntervalSeconds,
+    options.referenceBlueprint,
   );
   const antiSlopResult = scoreAntiSlop(
     fullNarration,
