@@ -17,6 +17,25 @@
         "zod": "^3.24.2",
       },
     },
+    "packages/factory": {
+      "name": "@muzska/factory",
+      "version": "1.0.0",
+      "bin": {
+        "muzska-factory": "./src/cli.ts",
+      },
+      "dependencies": {
+        "@muzska/contracts": "workspace:*",
+        "@muzska/registry": "workspace:*",
+        "zod": "^3.24.2",
+      },
+    },
+    "packages/registry": {
+      "name": "@muzska/registry",
+      "version": "1.0.0",
+      "dependencies": {
+        "@muzska/contracts": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@biomejs/biome": ["@biomejs/biome@1.9.4", "", { "optionalDependencies": { "@biomejs/cli-darwin-arm64": "1.9.4", "@biomejs/cli-darwin-x64": "1.9.4", "@biomejs/cli-linux-arm64": "1.9.4", "@biomejs/cli-linux-arm64-musl": "1.9.4", "@biomejs/cli-linux-x64": "1.9.4", "@biomejs/cli-linux-x64-musl": "1.9.4", "@biomejs/cli-win32-arm64": "1.9.4", "@biomejs/cli-win32-x64": "1.9.4" }, "hasInstallScript": true, "bin": { "biome": "bin/biome" } }, "sha512-1rkd7G70+o9KkTn5KLmDYXihGoTaIGO9PIIN2ZB7UJxFrWw04CZHPYiMRjYsaDvVV7hP1dYNRLxSANLaBFGpog=="],
@@ -38,6 +57,10 @@
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@1.9.4", "", { "os": "win32", "cpu": "x64" }, "sha512-8Y5wMhVIPaWe6jw2H+KlEm4wP/f7EW3810ZLmDlrEEy5KvBsb9ECEfu/kMWD484ijfQ8+nIi0giMgu9g1UAuuA=="],
 
     "@muzska/contracts": ["@muzska/contracts@workspace:packages/contracts"],
+
+    "@muzska/factory": ["@muzska/factory@workspace:packages/factory"],
+
+    "@muzska/registry": ["@muzska/registry@workspace:packages/registry"],
 
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 

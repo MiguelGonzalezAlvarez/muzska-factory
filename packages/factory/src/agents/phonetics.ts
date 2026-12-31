@@ -216,7 +216,10 @@ export function toSpanishPhonetic(text: string): string {
   let result = text
     .replace(/\[ *beep *\]|\( *beep *\)|\bbeep\b/gi, "...")
     .replace(/[¡¿«»]/g, "")
-    .replace(/ *— */g, "... ");
+    .split("—")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .join("... ");
 
   for (const [pattern, replacement] of MULTI_WORD_LOANWORDS) {
     result = result.replace(pattern, replacement);
