@@ -1,5 +1,6 @@
 import {
   DEFAULT_TARGET_WPM,
+  type DiagramSpec,
   type EmotionRef,
   type FormatMode,
   type HyperFrameAnimation,
@@ -79,6 +80,8 @@ interface SceneBlueprint {
   censorBeepAtEnd?: boolean;
   shortClipCandidate?: boolean;
   receiptSourceUrl?: string;
+  diagramSpec?: DiagramSpec;
+  aceStepPrompt?: string;
   transitionIn: TransitionType;
   visualEffect: VisualEffect;
   bRollQuery: string;
@@ -435,6 +438,25 @@ function buildDeterministicActs(
   const { formatMode, polarity } = routeFormatAndPolarity(dossier);
   const isPraiseEssay = polarity === "praise";
   const primarySourceUrl = dossier.sources[0]?.url;
+  const validHttpSourceUrl = dossier.sources.find((s) => /^https?:\/\//i.test(s.url))?.url;
+  const essayDiagramSpec: DiagramSpec | undefined =
+    formatMode === "essay" && dossier.metacriticScore !== undefined && validHttpSourceUrl
+      ? dossier.userScore !== undefined
+        ? {
+            kind: "comparison-bar",
+            title: `${title} — Recepción verificada (escala 0–100)`,
+            labels: ["Metacritic (Prensa)", "Usuarios (×10)", "Umbral Ensayo"],
+            values: [dossier.metacriticScore, Number((dossier.userScore * 10).toFixed(1)), 85],
+            sourceUrl: validHttpSourceUrl,
+          }
+        : {
+            kind: "comparison-bar",
+            title: `${title} — Nota verificada vs umbral ensayo`,
+            labels: [`${title} (Metacritic)`, "Umbral Ensayo"],
+            values: [dossier.metacriticScore, 85],
+            sourceUrl: validHttpSourceUrl,
+          }
+      : undefined;
   const media = getMediaProfile(mediaType);
 
   const entityRef = bosses[0] ?? (mediaType === "videogame" ? "el primer jefe" : "el protagonista");
@@ -628,6 +650,7 @@ function buildDeterministicActs(
         overlayTemplateId: isPraiseEssay ? "essay-timeline" : "receipt-reveal",
         overlayEngine: "auto",
         receiptSourceUrl: primarySourceUrl,
+        ...(essayDiagramSpec ? { diagramSpec: essayDiagramSpec } : {}),
         animation: "none",
         sfxCue: "crickets-deadpan",
         musicMood: "dead-air",
@@ -646,6 +669,7 @@ function buildDeterministicActs(
         animation: "none",
         sfxCue: "metal-gear-alert",
         musicMood: "chiptune-arcade",
+        aceStepPrompt: "short ironic retro brass sting, stereo, 4 seconds",
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(0),
@@ -1044,6 +1068,7 @@ function buildDeterministicActs(
         sfxCue: "vine-boom",
         musicMood: "dead-air",
         shortClipCandidate: true,
+        aceStepPrompt: "deadpan comedic tuba and snare outro sting, stereo, 4 seconds",
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(7),
@@ -1983,6 +2008,8 @@ function compileActsToScriptDocument(
         shotBeats,
         ...(scene.shortClipCandidate ? { shortClipCandidate: true } : {}),
         ...(scene.receiptSourceUrl ? { receiptSourceUrl: scene.receiptSourceUrl } : {}),
+        ...(scene.diagramSpec ? { diagramSpec: scene.diagramSpec } : {}),
+        ...(scene.aceStepPrompt ? { aceStepPrompt: scene.aceStepPrompt } : {}),
         ...(scene.censorBeepAtEnd !== undefined ? { censorBeepAtEnd: scene.censorBeepAtEnd } : {}),
         bRollQuery: distinctQuery,
         pacingNote: scene.pacingNote,

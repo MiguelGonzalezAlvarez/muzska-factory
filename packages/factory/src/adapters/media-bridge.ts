@@ -293,6 +293,8 @@ export function buildMediaManifest(
       ...(scene.shotBeats ? { shotBeats: scene.shotBeats } : {}),
       ...(scene.shortClipCandidate ? { shortClipCandidate: true } : {}),
       ...(scene.receiptSourceUrl ? { receiptSourceUrl: scene.receiptSourceUrl } : {}),
+      ...(scene.diagramSpec ? { diagramSpec: scene.diagramSpec } : {}),
+      ...(scene.aceStepPrompt ? { aceStepPrompt: scene.aceStepPrompt } : {}),
       ...(scene.censorBeepAtEnd !== undefined ? { censorBeepAtEnd: scene.censorBeepAtEnd } : {}),
       hyperFrameOverlay: scene.hyperFrameOverlay,
     })),
