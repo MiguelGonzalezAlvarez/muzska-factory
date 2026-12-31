@@ -726,6 +726,7 @@ function scoreVisualCueDensity(
   totalEstimatedSeconds: number,
   maxIntervalSeconds: number,
   referenceBlueprint?: ReferenceBlueprint,
+  maxHeroOverlays = 8,
 ): VisualEditingMetrics {
   const notes: string[] = [];
 
@@ -939,6 +940,32 @@ function scoreVisualCueDensity(
     }
   }
 
+  // joyus22 Iter-2: Hero-overlay CPU budget check (backwards-compatible when omitted)
+  let heroOverlayAdjustment = 0;
+  const heroOverlayCount = scenes.filter(
+    (s) =>
+      s.hyperFrameOverlay.type !== "none" &&
+      (s.hyperFrameOverlay.engine === "hyperframes" ||
+        s.hyperFrameOverlay.templateId !== undefined),
+  ).length;
+  if (heroOverlayCount > 0) {
+    if (heroOverlayCount > maxHeroOverlays) {
+      heroOverlayAdjustment = -Math.min(0.15, (heroOverlayCount - maxHeroOverlays) * 0.04);
+      notes.push(
+        `Hero-overlay CPU budget exceeded: ${heroOverlayCount} hero overlays > cap ${maxHeroOverlays} (keep 3-6 to avoid Chrome/CPU bloat).`,
+      );
+    } else if (heroOverlayCount >= 3 && heroOverlayCount <= 6) {
+      heroOverlayAdjustment = 0.03;
+      notes.push(
+        `Hero-overlay CPU budget optimal: ${heroOverlayCount} hero overlay(s) (target 3-6, cap <= ${maxHeroOverlays}).`,
+      );
+    } else {
+      notes.push(
+        `Hero-overlay CPU budget within cap: ${heroOverlayCount} hero overlay(s) (cap <= ${maxHeroOverlays}).`,
+      );
+    }
+  }
+
   const score = round4(
     clamp01(
       intervalScore * 0.35 +
@@ -949,7 +976,8 @@ function scoreVisualCueDensity(
         bRollDiversityScore * 0.05 +
         authenticEditingScore * 0.25 +
         blueprintDeltaAdjustment +
-        shortCandidateAdjustment,
+        shortCandidateAdjustment +
+        heroOverlayAdjustment,
     ),
   );
 
@@ -1236,11 +1264,13 @@ export function evaluateScript(
     script.mediaType,
   );
   const structuralFidelity = scoreStructuralFidelity(script, styleDna);
+  const maxHeroOverlays = options.manifest?.overlayPolicy?.maxHeroOverlays ?? 8;
   const visualResult = scoreVisualCueDensity(
     scenes,
     script.totalEstimatedSeconds,
     maxVisualCueIntervalSeconds,
     options.referenceBlueprint,
+    maxHeroOverlays,
   );
   const antiSlopResult = scoreAntiSlop(
     fullNarration,
