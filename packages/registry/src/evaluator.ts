@@ -408,6 +408,54 @@ interface FakeReceiptAndBeepStats {
   fakeAliensReceiptScenes: string[];
 }
 
+interface DiagramAuditStats {
+  validCount: number;
+  failures: string[];
+}
+
+const HTTP_URL_REGEX = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+
+export function detectUngroundedDiagrams(scenes: ScriptScene[]): DiagramAuditStats {
+  let validCount = 0;
+  const failures: string[] = [];
+
+  for (const scene of scenes) {
+    const spec = scene.diagramSpec;
+    if (!spec) {
+      continue;
+    }
+
+    const sceneErrors: string[] = [];
+    const rawUrl = typeof spec.sourceUrl === "string" ? spec.sourceUrl.trim() : "";
+    if (!rawUrl || !HTTP_URL_REGEX.test(rawUrl)) {
+      sceneErrors.push(`missing or invalid https?:// sourceUrl ("${rawUrl}")`);
+    }
+    if (!Array.isArray(spec.labels) || !Array.isArray(spec.values)) {
+      sceneErrors.push("labels and values must be arrays");
+    } else {
+      if (spec.labels.length !== spec.values.length) {
+        sceneErrors.push(
+          `mismatched labels (${spec.labels.length}) vs values (${spec.values.length})`,
+        );
+      }
+      if (spec.labels.length < 2 || spec.values.length < 2) {
+        sceneErrors.push("requires at least 2 data points");
+      }
+      if (spec.values.some((v) => typeof v !== "number" || !Number.isFinite(v))) {
+        sceneErrors.push("contains non-finite value(s)");
+      }
+    }
+
+    if (sceneErrors.length > 0) {
+      failures.push(`[${scene.sceneId}] ${sceneErrors.join("; ")}`);
+    } else {
+      validCount += 1;
+    }
+  }
+
+  return { validCount, failures };
+}
+
 function detectFakeReceiptsAndSpokenBeep(
   script: ScriptDocument,
   scenes: ScriptScene[],
@@ -1002,8 +1050,10 @@ function scoreAntiSlop(
   repetition: RepetitionStats,
   tetrisSwap: TetrisSwapStats,
   forensicBugs: FakeReceiptAndBeepStats,
+  diagramAudit: DiagramAuditStats,
   scriptTitle: string,
   mediaType: MediaType,
+  formatMode: ScriptDocument["formatMode"],
   cartoonBloatCount: number,
   cartoonBloatDetails: string[],
   manifest?: MediaPipelineManifest,
@@ -1117,6 +1167,18 @@ function scoreAntiSlop(
     );
     failures.push(
       `Fake-receipt hard gate failed: receipt-card shows 48 / 3.9 on non-Aliens title "${scriptTitle}" (${forensicBugs.fakeAliensReceiptScenes.join(", ")}).`,
+    );
+  }
+  if (diagramAudit.failures.length > 0) {
+    penalty += diagramAudit.failures.length * 0.3;
+    notes.push(`Ungrounded diagramSpec defect(s): ${diagramAudit.failures.join(" | ")}.`);
+    failures.push(
+      `Anti-hallucination diagram hard gate failed: ${diagramAudit.failures.join(" | ")}.`,
+    );
+  } else if (diagramAudit.validCount > 0) {
+    const modeLabel = formatMode === "essay" ? " (essay mode)" : "";
+    notes.push(
+      `Grounded diagramSpec verified${modeLabel}: ${diagramAudit.validCount} chart(s) cite valid sourceUrl with matching finite labels/values.`,
     );
   }
   if (tetrisSwap.totalScenes >= 4 && tetrisSwap.agnosticRatio > 0.65) {
@@ -1249,6 +1311,7 @@ export function evaluateScript(
   const repetition = analyzeRepetition(scenes);
   const tetrisSwap = analyzeTetrisSwap(script, scenes);
   const forensicBugs = detectFakeReceiptsAndSpokenBeep(script, scenes);
+  const diagramAudit = detectUngroundedDiagrams(scenes);
 
   const durationResult = scoreDurationCompliance(
     script,
@@ -1277,8 +1340,10 @@ export function evaluateScript(
     repetition,
     tetrisSwap,
     forensicBugs,
+    diagramAudit,
     script.title,
     script.mediaType,
+    script.formatMode,
     visualResult.cartoonBloatCount,
     visualResult.cartoonBloatDetails,
     options.manifest,

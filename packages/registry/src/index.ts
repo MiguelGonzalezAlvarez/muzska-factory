@@ -1,11 +1,12 @@
 export {
   type EvaluateScriptOptions,
   type EvaluateScriptWithJudgeOptions,
+  MuzskaEvaluator,
+  detectUngroundedDiagrams,
   evaluateScript,
   evaluateScriptWithJudge,
   type LlmJudgeAdjustment,
   type LlmJudgeFn,
-  MuzskaEvaluator,
 } from "./evaluator.ts";
 export {
   type ExperimentComparison,
