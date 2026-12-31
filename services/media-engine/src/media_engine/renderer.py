@@ -24,13 +24,13 @@ from pathlib import Path
 
 from media_engine.captions import CaptionGenerator
 from media_engine.clip_editor import ClipEditor
+from media_engine.ffmpeg_pro import measure_two_pass_loudnorm_filter
 from media_engine.hyperframes import HyperFramesGenerator, build_overlay_filter_complex
 from media_engine.ingestor import MediaIngestor
 from media_engine.mastering import (
     apply_optional_matchering,
     apply_vocal_eq,
     build_bgm_stereo_filter,
-    build_loudnorm_filter,
 )
 from media_engine.models import (
     MediaPipelineManifest,
@@ -1522,7 +1522,13 @@ class VideoRenderer:
         burn_in: bool,
         target_lufs: float = -12.0,
     ) -> None:
-        af_loudnorm = build_loudnorm_filter(target_lufs)
+        af_loudnorm = measure_two_pass_loudnorm_filter(
+            audio_path,
+            target_i=target_lufs,
+            target_tp=-1.0,
+            target_lra=11.0,
+            ffmpeg_bin=self.ffmpeg_bin,
+        )
         cmd = [
             self.ffmpeg_bin,
             "-y",

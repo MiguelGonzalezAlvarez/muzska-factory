@@ -20,6 +20,7 @@ from typing import Any
 from media_engine.captions import CaptionGenerator
 from media_engine.ingestor import MediaIngestor
 from media_engine.models import MediaPipelineManifest, VoiceoverConfig
+from media_engine.reference_analyzer import ReferenceAnalyzer
 from media_engine.renderer import VideoRenderer
 from media_engine.transcriber import ReferenceTranscriber
 from media_engine.tts import F5SpanishTTS, LocalVoiceCloneTTS, VoiceoverSynthesizer
@@ -31,6 +32,7 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
     f5_ref = f5_spanish.resolve_reference_wav()
     local_clone = LocalVoiceCloneTTS()
     local_refs = local_clone.resolve_reference_wavs()
+    rea_analyzer = ReferenceAnalyzer()
     resolved_auto = VoiceoverSynthesizer().resolve_auto_provider(VoiceoverConfig(provider="auto"))
     return {
         "auto-voice": {
@@ -103,6 +105,11 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
             "available": True,
             "role": "Prompt-driven footage selector & FFmpeg scene cutter (built-in)",
         },
+        "rea-video": {
+            "available": rea_analyzer.is_rea_video_available(),
+            "fallback": "ffmpeg-blueprint-analyzer",
+            "role": "Shot-by-shot VIDEO.md reference blueprint analyzer (Apache-2.0)",
+        },
     }
 
 
@@ -124,11 +131,19 @@ def cmd_check_tools(args: argparse.Namespace) -> int:
 
 
 def cmd_study(args: argparse.Namespace) -> int:
-    out_dir = Path(args.output_dir).resolve()
+    out_dir = Path(args.blueprint_out or args.output_dir).resolve()
+    target = str(args.youtube_url)
+    local_candidate = Path(target).expanduser()
+    if local_candidate.is_file():
+        analyzer = ReferenceAnalyzer()
+        blueprint = analyzer.analyze(local_candidate, output_dir=out_dir)
+        print(json.dumps(blueprint.model_dump(by_alias=True), indent=2, ensure_ascii=False))
+        return 0
+
     cookies = Path(args.cookies).resolve() if args.cookies else None
     ingestor = MediaIngestor(out_dir / "downloads", cookies_file=cookies)
     if args.metadata_only:
-        meta = ingestor.fetch_metadata(args.youtube_url)
+        meta = ingestor.fetch_metadata(target)
         summary = {
             "id": meta.get("id"),
             "title": meta.get("title"),
@@ -139,7 +154,12 @@ def cmd_study(args: argparse.Namespace) -> int:
         print(json.dumps(summary, indent=2, ensure_ascii=False))
         return 0
 
-    asset = ingestor.download_reference_video(args.youtube_url, audio_only=True)
+    asset = ingestor.download_reference_video(target, audio_only=not args.blueprint_out)
+    if args.blueprint_out and asset.local_path.suffix.lower() in {".mp4", ".mkv", ".webm"}:
+        blueprint = ReferenceAnalyzer().analyze(asset.local_path, output_dir=out_dir)
+        print(json.dumps(blueprint.model_dump(by_alias=True), indent=2, ensure_ascii=False))
+        return 0
+
     transcriber = ReferenceTranscriber(language=args.language)
     transcript = transcriber.transcribe(asset.local_path, output_dir=out_dir / "transcripts")
     print(
@@ -223,12 +243,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--json", action="store_true", help="Output JSON report")
     p_check.set_defaults(func=cmd_check_tools)
 
-    p_study = sub.add_parser("study", help="Download and transcribe a reference YouTube video")
-    p_study.add_argument("youtube_url", help="YouTube URL to study")
+    p_study = sub.add_parser(
+        "study", help="Analyze a local video or download & transcribe a YouTube reference"
+    )
+    p_study.add_argument("youtube_url", help="Local video path or YouTube URL to study")
     p_study.add_argument(
         "--output-dir",
         default="./study_output",
-        help="Directory for downloaded audio and transcripts",
+        help="Directory for downloaded audio, blueprints, and transcripts",
+    )
+    p_study.add_argument(
+        "--blueprint-out",
+        default=None,
+        help="Output directory for VIDEO.md + reference-blueprint.json",
     )
     p_study.add_argument("--language", default="es", help="Transcription language code")
     p_study.add_argument(

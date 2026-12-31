@@ -146,6 +146,7 @@ class HyperFrameOverlaySpec(CamelModel):
     badge: str | None = Field(default=None, max_length=60)
     score: str | None = Field(default=None, max_length=96)
     accent_color: str = Field(default="#E63946", pattern=r"^#[0-9A-Fa-f]{6}$")
+    engine: Literal["auto", "hyperframes", "pillow"] | None = None
     motion: KeyframeMotion = Field(
         default=KeyframeMotion.PUNCH_ZOOM,
         validation_alias=AliasChoices("motion", "animation"),
@@ -284,6 +285,10 @@ class SceneSpec(CamelModel):
         default=False,
         validation_alias=AliasChoices("censor_beep_at_end", "censorBeepAtEnd"),
     )
+    short_clip_candidate: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("short_clip_candidate", "shortClipCandidate"),
+    )
     pacing_note: str | None = None
     transition_in: TransitionType | None = Field(
         default=None,
@@ -374,3 +379,17 @@ class RenderReport(CamelModel):
     max_volume_db: float | None = None
     smoke_mode: bool = False
     warnings: list[str] = Field(default_factory=list)
+
+
+class ReferenceBlueprint(CamelModel):
+    """Shot-by-shot pacing & loudness blueprint produced by `media-engine study`."""
+
+    source_path: str
+    duration_seconds: float = Field(gt=0.0)
+    cuts_per_minute: float = Field(ge=0.0)
+    median_shot_seconds: float | None = Field(default=None, gt=0.0)
+    lufs: float | None = None
+    lra: float | None = None
+    shot_count: int | None = Field(default=None, ge=0)
+    summary: str | None = None
+    blueprint_markdown_path: str | None = None

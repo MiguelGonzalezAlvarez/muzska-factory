@@ -96,11 +96,15 @@ def test_med2_2_persistent_broll_cache_and_parallel_batch(tmp_path: Path, monkey
     downloaded_clip = cache_dir / f"{dl_prefix}_xyz.mp4"
 
     def fake_run(cmd, **_kwargs):
-        downloaded_clip.write_bytes(b"downloaded")
-        payload = json.dumps(
-            {"_filename": str(downloaded_clip), "title": "Trailer", "duration": 30.0}
-        )
-        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=payload + "\n", stderr="")
+        if "yt-dlp" in str(cmd[0]):
+            downloaded_clip.write_bytes(b"downloaded")
+            payload = json.dumps(
+                {"_filename": str(downloaded_clip), "title": "Trailer", "duration": 30.0}
+            )
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=0, stdout=payload + "\n", stderr=""
+            )
+        return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="", stderr="skip-qa")
 
     ingestor = MediaIngestor(cache_dir, rate_limit_seconds=0.0)
     with patch("media_engine.ingestor.subprocess.run", side_effect=fake_run) as mock_run:
