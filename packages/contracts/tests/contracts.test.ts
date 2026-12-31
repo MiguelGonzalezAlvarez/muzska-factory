@@ -4,10 +4,12 @@ import { resolve } from "node:path";
 import {
   EmotionRefSchema,
   FormatModeSchema,
+  HyperFramesTemplateIdSchema,
   MIN_PRODUCTION_DURATION_SECONDS,
   MediaPipelineManifestSchema,
   MuzskaStyleDNASchema,
   OverlayEngineSchema,
+  OverlayRenderPolicySchema,
   PolaritySchema,
   ReferenceBlueprintSchema,
   ResearchDossierSchema,
@@ -471,5 +473,45 @@ describe("@muzska/contracts schemas", () => {
     });
     expect(manifest.scenes[0]?.shortClipCandidate).toBe(true);
     expect(manifest.scenes[0]?.hyperFrameOverlay.engine).toBe("hyperframes");
+  });
+
+  test("joyus22 iter-2 HyperFramesTemplateId and OverlayRenderPolicy validate with defaults", () => {
+    expect(HyperFramesTemplateIdSchema.parse("receipt-reveal")).toBe("receipt-reveal");
+    expect(HyperFramesTemplateIdSchema.parse("essay-timeline")).toBe("essay-timeline");
+    expect(HyperFramesTemplateIdSchema.parse("ps2-gag")).toBe("ps2-gag");
+
+    const defaultPolicy = OverlayRenderPolicySchema.parse({});
+    expect(defaultPolicy.engine).toBe("auto");
+    expect(defaultPolicy.maxHeroOverlays).toBe(8);
+
+    const manifest = MediaPipelineManifestSchema.parse({
+      jobId: "job-j22-2",
+      title: "Bloodborne",
+      outputPath: "output/bb.mp4",
+      voiceover: {},
+      captions: {},
+      audio: {},
+      overlayPolicy: { engine: "hyperframes", maxHeroOverlays: 6 },
+      scenes: [
+        {
+          sceneId: "s1",
+          actNumber: 1,
+          narration: "Mira esta línea temporal.",
+          estimatedSeconds: 8,
+          visualCue: "Essay timeline hero overlay",
+          bRollQuery: "Bloodborne Yharnam no commentary",
+          sfxCue: "record-scratch",
+          hyperFrameOverlay: {
+            type: "receipt-card",
+            text: "BLOODBORNE 2015",
+            engine: "hyperframes",
+            templateId: "essay-timeline",
+          },
+        },
+      ],
+    });
+    expect(manifest.overlayPolicy?.engine).toBe("hyperframes");
+    expect(manifest.overlayPolicy?.maxHeroOverlays).toBe(6);
+    expect(manifest.scenes[0]?.hyperFrameOverlay.templateId).toBe("essay-timeline");
   });
 });

@@ -42,6 +42,21 @@ export type VideoJobRequest = z.infer<typeof VideoJobRequestSchema>;
 export const OverlayEngineSchema = z.enum(["auto", "hyperframes", "pillow"]);
 export type OverlayEngine = z.infer<typeof OverlayEngineSchema>;
 
+export const HyperFramesTemplateIdSchema = z.enum([
+  "receipt-reveal",
+  "scorecard-stamp",
+  "callout-arrow",
+  "essay-timeline",
+  "ps2-gag",
+]);
+export type HyperFramesTemplateId = z.infer<typeof HyperFramesTemplateIdSchema>;
+
+export const OverlayRenderPolicySchema = z.object({
+  engine: OverlayEngineSchema.default("auto"),
+  maxHeroOverlays: z.number().int().min(0).max(12).default(8),
+});
+export type OverlayRenderPolicy = z.infer<typeof OverlayRenderPolicySchema>;
+
 export const ReferenceBlueprintSchema = z.object({
   sourcePath: z.string().min(1),
   durationSeconds: z.number().positive(),
@@ -195,6 +210,7 @@ export const HyperFrameOverlaySchema = z.object({
   badge: z.string().optional(),
   durationSeconds: z.number().positive().optional(),
   engine: OverlayEngineSchema.optional(),
+  templateId: HyperFramesTemplateIdSchema.optional(),
 });
 export type HyperFrameOverlay = z.infer<typeof HyperFrameOverlaySchema>;
 
@@ -379,6 +395,7 @@ export const MediaPipelineManifestSchema = z.object({
     duckingDb: z.number().min(-40).max(0).default(-18),
     normalizeLufs: z.number().min(-24).max(-6).default(-14),
   }),
+  overlayPolicy: OverlayRenderPolicySchema.optional(),
   scenes: z.array(MediaManifestSceneSchema).min(1),
 });
 export type MediaPipelineManifest = z.infer<typeof MediaPipelineManifestSchema>;
