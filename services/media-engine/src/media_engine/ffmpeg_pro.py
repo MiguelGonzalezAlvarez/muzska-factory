@@ -7,14 +7,23 @@
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 from pathlib import Path
 
 from media_engine.captions import format_ass_timestamp
 from media_engine.models import Resolution
 
-_LOUDNORM_JSON_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.DOTALL)
+
+def _extract_loudnorm_json(stderr: str) -> str | None:
+    """Locate the FFmpeg `loudnorm` JSON object without regex backtracking."""
+    marker = stderr.find('"input_i"')
+    if marker == -1:
+        return None
+    start = stderr.rfind("{", 0, marker)
+    end = stderr.find("}", marker)
+    if start == -1 or end == -1 or end <= start:
+        return None
+    return stderr[start : end + 1]
 
 
 def build_impact_ass_document(
@@ -110,11 +119,11 @@ def measure_two_pass_loudnorm_filter(
         "-",
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
-    match = _LOUDNORM_JSON_RE.search(res.stderr)
-    if not match:
+    raw_json = _extract_loudnorm_json(res.stderr)
+    if not raw_json:
         return fallback
     try:
-        stats = json.loads(match.group(0))
+        stats = json.loads(raw_json)
         measured_i = float(stats["input_i"])
         measured_tp = float(stats["input_tp"])
         measured_lra = float(stats["input_lra"])

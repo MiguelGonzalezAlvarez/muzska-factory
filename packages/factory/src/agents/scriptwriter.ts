@@ -2118,8 +2118,15 @@ export function buildLlmPrompt(
 
 function extractJsonObject(rawText: string): unknown | null {
   const trimmed = rawText.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced?.[1]?.trim() ?? trimmed;
+  let candidate = trimmed;
+  const fenceStart = trimmed.indexOf("```");
+  if (fenceStart !== -1) {
+    const afterStart = trimmed.indexOf("\n", fenceStart);
+    const fenceEnd = afterStart === -1 ? -1 : trimmed.indexOf("```", afterStart + 1);
+    if (afterStart !== -1 && fenceEnd !== -1) {
+      candidate = trimmed.slice(afterStart + 1, fenceEnd).trim();
+    }
+  }
   try {
     return JSON.parse(candidate);
   } catch {

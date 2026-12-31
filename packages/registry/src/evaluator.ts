@@ -331,9 +331,10 @@ function analyzeTetrisSwap(script: ScriptDocument, scenes: ScriptScene[]): Tetri
       const sentence = rawSentence.trim();
       if (!sentence) continue;
 
+      const normalizedSentence = sentence.replace(/\s+/g, " ");
       // 1. Multi-word capitalized proper noun phrases anywhere (e.g. "Father Gascoigne", "Torre de Heide", "Hunter's Dream")
-      const multiWordMatches = sentence.matchAll(
-        /\b(\p{Lu}[\p{Ll}'’]{2,}(?:\s+(?:de|del|la|las|los|el|of|the|and)?\s*\p{Lu}[\p{Ll}'’]{2,})+)\b/gu,
+      const multiWordMatches = normalizedSentence.matchAll(
+        /\b(\p{Lu}[\p{Ll}'’]{2,}(?: (?:(?:de|del|la|las|los|el|of|the|and) )?\p{Lu}[\p{Ll}'’]{2,})+)\b/gu,
       );
       for (const match of multiWordMatches) {
         const entity = match[1]?.trim() ?? "";

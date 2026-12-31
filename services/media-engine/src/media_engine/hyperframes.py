@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from media_engine.models import HyperFrameOverlaySpec, KeyframeMotion, OverlayKind, Resolution
 
-SCORE_TOKEN_RE = re.compile(r"(\d+(?:[.,]\d+)?\s*/\s*10)")
+SCORE_TOKEN_RE = re.compile(r"(\d+(?:[.,]\d+)? ?/ ?10)")
 
 
 @dataclass(frozen=True)

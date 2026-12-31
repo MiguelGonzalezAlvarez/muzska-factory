@@ -205,15 +205,16 @@ function createInitialStages(): Record<FactoryStage, StageRecord> {
 }
 
 function slugifyTitle(title: string): string {
-  return (
-    title
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/\p{Diacritic}/gu, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "video"
-  );
+  const raw = title
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  let end = raw.length;
+  while (start < end && raw[start] === "-") start += 1;
+  while (end > start && raw[end - 1] === "-") end -= 1;
+  return raw.slice(start, end).slice(0, 48) || "video";
 }
 
 function generateRunId(title: string): string {

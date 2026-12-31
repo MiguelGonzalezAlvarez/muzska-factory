@@ -214,9 +214,9 @@ export function toSpanishPhonetic(text: string): string {
   // Strip literal BEEP/[BEEP] tokens (so TTS never speaks "beep"), inverted punctuation & guillemets;
   // turn mock-dialogue em-dashes into clean TTS pauses.
   let result = text
-    .replace(/\[\s*beep\s*\]|\(\s*beep\s*\)|\bbeep\b/gi, "...")
+    .replace(/\[ *beep *\]|\( *beep *\)|\bbeep\b/gi, "...")
     .replace(/[¡¿«»]/g, "")
-    .replace(/\s*—\s*/g, "... ");
+    .replace(/ *— */g, "... ");
 
   for (const [pattern, replacement] of MULTI_WORD_LOANWORDS) {
     result = result.replace(pattern, replacement);
@@ -237,21 +237,27 @@ export function toSpanishPhonetic(text: string): string {
 }
 
 const COMEDIC_PIVOT_PATTERNS: Array<[RegExp, string]> = [
-  [/(?<!\.\.\.)\s+(Spoiler:)/gi, "... $1"],
-  [/(?<!\.\.\.)\s+(En realidad,)/gi, "... $1"],
-  [/(?<!\.\.\.)\s+(Sin embargo,)/gi, "... $1"],
-  [/(?<!\.\.\.)\s+(Claro que sí,)/gi, "... $1"],
-  [/(?<!\.\.\.)\s+(Mentira\b)/gi, "... $1"],
-  [/(?<!\.\.\.)\s+(Por si fuera poco,)/gi, "... $1"],
-  [/(?<!\.\.\.)\s+(Hablando en serio,)/gi, "... $1"],
-  [/(?<!\.\.\.)\s+(Ni de coña\b)/gi, "... $1"],
+  [/ (Spoiler:)/gi, "... $1"],
+  [/ (En realidad,)/gi, "... $1"],
+  [/ (Sin embargo,)/gi, "... $1"],
+  [/ (Claro que sí,)/gi, "... $1"],
+  [/ (Mentira\b)/gi, "... $1"],
+  [/ (Por si fuera poco,)/gi, "... $1"],
+  [/ (Hablando en serio,)/gi, "... $1"],
+  [/ (Ni de coña\b)/gi, "... $1"],
 ];
 
 export function addIntentionalPauses(text: string): string {
   let result = text.replace(/\s+/g, " ").trim();
 
   for (const [pattern, replacement] of COMEDIC_PIVOT_PATTERNS) {
-    result = result.replace(pattern, replacement);
+    result = result.replace(pattern, (match, group, offset, full) => {
+      const before = full.slice(Math.max(0, offset - 3), offset);
+      if (before === "...") {
+        return match;
+      }
+      return replacement.replace("$1", group);
+    });
   }
 
   // Collapse accidental 4+ dots into clean ellipsis

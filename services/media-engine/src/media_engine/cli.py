@@ -143,9 +143,10 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
 
 def cmd_check_tools(args: argparse.Namespace) -> int:
     status = collect_tool_status()
+    core_ok = bool(status["ffmpeg"]["available"] and status["ffprobe"]["available"])
     if args.json:
         print(json.dumps(status, indent=2, ensure_ascii=False))
-        return 0
+        return 0 if core_ok else 1
     print("Muzska89 Media Engine — Tool Readiness:")
     for name, info in status.items():
         mark = "OK" if info["available"] else "FALLBACK"
@@ -155,7 +156,7 @@ def cmd_check_tools(args: argparse.Namespace) -> int:
             else ""
         )
         print(f"  [{mark:8}] {name:15} — {info['role']}{extra}")
-    return 0
+    return 0 if core_ok else 1
 
 
 def cmd_study(args: argparse.Namespace) -> int:
@@ -167,6 +168,9 @@ def cmd_study(args: argparse.Namespace) -> int:
         blueprint = analyzer.analyze(local_candidate, output_dir=out_dir)
         print(json.dumps(blueprint.model_dump(by_alias=True), indent=2, ensure_ascii=False))
         return 0
+    if not target.startswith(("http://", "https://")):
+        print(f"Invalid study input (not a local file or HTTP URL): {target}", file=sys.stderr)
+        return 1
 
     cookies = Path(args.cookies).resolve() if args.cookies else None
     ingestor = MediaIngestor(out_dir / "downloads", cookies_file=cookies)

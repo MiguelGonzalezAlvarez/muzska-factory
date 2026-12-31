@@ -189,6 +189,7 @@ class EdgeTTSBackend:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         mp3_tmp = output_path.with_suffix(".edge.mp3")
         word_timings: list[WordTimestamp] = []
+        audio_buffer = bytearray()
 
         async def _run() -> None:
             communicate = edge_tts.Communicate(
@@ -197,22 +198,22 @@ class EdgeTTSBackend:
                 rate=config.rate,
                 pitch=config.pitch,
             )
-            with mp3_tmp.open("wb") as fh:
-                async for chunk in communicate.stream():
-                    if chunk["type"] == "audio":
-                        fh.write(chunk["data"])
-                    elif chunk["type"] == "WordBoundary":
-                        start = float(chunk["offset"]) / 10_000_000.0
-                        dur = float(chunk["duration"]) / 10_000_000.0
-                        word_timings.append(
-                            WordTimestamp(
-                                word=str(chunk["text"]).strip(),
-                                start=round(start, 3),
-                                end=round(start + max(dur, 0.05), 3),
-                            )
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    audio_buffer.extend(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    start = float(chunk["offset"]) / 10_000_000.0
+                    dur = float(chunk["duration"]) / 10_000_000.0
+                    word_timings.append(
+                        WordTimestamp(
+                            word=str(chunk["text"]).strip(),
+                            start=round(start, 3),
+                            end=round(start + max(dur, 0.05), 3),
                         )
+                    )
 
         asyncio.run(_run())
+        mp3_tmp.write_bytes(bytes(audio_buffer))
 
         # Convert to clean WAV for downstream auto-editor & FFmpeg mixing.
         cmd = [
@@ -526,8 +527,9 @@ def sanitize_f5_text(text: str) -> str:
     cleaned = cleaned.replace("…", ", ").replace("...", ", ")
     cleaned = cleaned.replace("“", '"').replace("”", '"').replace("«", '"').replace("»", '"')
     cleaned = cleaned.replace('"', "")
-    cleaned = re.sub(r"\s*,\s*,+", ", ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"(?:, ){2,}", ", ", cleaned)
+    cleaned = cleaned.replace(" ,", ",").strip()
     return cleaned
 
 

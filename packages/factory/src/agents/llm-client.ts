@@ -169,7 +169,10 @@ export class TieredLlmClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.ollamaTimeoutMs);
     try {
-      const base = host.replace(/\/+$/, "");
+      let base = host;
+      while (base.endsWith("/")) {
+        base = base.slice(0, -1);
+      }
       const response = await this.fetchImpl(`${base}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

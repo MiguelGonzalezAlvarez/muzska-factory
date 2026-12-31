@@ -104,11 +104,24 @@ export function isDisambiguationText(text: string): boolean {
 const ZERO_WIDTH_PATTERN = /\u200b|\u200c|\u200d|\ufeff/g;
 const ABBREVIATION_DOT_PATTERN = /\b(Dr|Dra|Sr|Sra|Mr|Mrs|Ms|St|vs|etc|[A-Z])\./g;
 
+function stripBracketTags(text: string): string {
+  let out = "";
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === "[") {
+      depth += 1;
+    } else if (ch === "]" && depth > 0) {
+      depth -= 1;
+    } else if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 export function sanitizeEncyclopedicText(text: string, fallback: string): string {
-  const cleaned = text
-    .replace(ZERO_WIDTH_PATTERN, "")
+  const cleaned = stripBracketTags(text.replace(ZERO_WIDTH_PATTERN, ""))
     .replace(/\s+/g, " ")
-    .replace(/\[[^\]]*\]/g, "")
     .trim();
   if (!cleaned || isEncyclopedicLead(cleaned) || isDisambiguationText(cleaned)) {
     return fallback;
@@ -474,10 +487,7 @@ async function fetchWithTimeout(
 }
 
 export function extractSentences(text: string, maxCount: number): string[] {
-  const cleaned = text
-    .replace(ZERO_WIDTH_PATTERN, "")
-    .replace(/\s+/g, " ")
-    .replace(/\[[^\]]*\]/g, "");
+  const cleaned = stripBracketTags(text.replace(ZERO_WIDTH_PATTERN, "")).replace(/\s+/g, " ");
   const protectedDots = cleaned.replace(ABBREVIATION_DOT_PATTERN, "$1__ABBR_DOT__");
   return protectedDots
     .split(/(?<=[.!?])\s+/)
@@ -506,7 +516,20 @@ export function parseWikipediaSections(extract: string): ParsedWikiSections {
     other: "",
   };
 
-  const parts = extract.split(/\n==+\s*([^=\n]+?)\s*==+\n/g);
+  const parts: string[] = [];
+  let current = "";
+  for (const line of extract.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("==") && trimmed.endsWith("==")) {
+      parts.push(current);
+      const inner = trimmed.replace(/^=+|=$/g, "").trim();
+      parts.push(inner);
+      current = "";
+    } else {
+      current += `${current ? "\n" : ""}${line}`;
+    }
+  }
+  parts.push(current);
   sections.lead = (parts[0] ?? "").trim();
 
   for (let i = 1; i < parts.length; i += 2) {

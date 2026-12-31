@@ -112,7 +112,7 @@ async function fetchJsonWithTimeout<T>(
 
 function stripHtmlTags(input: string): string {
   return input
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[^<>]+>/g, " ")
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
