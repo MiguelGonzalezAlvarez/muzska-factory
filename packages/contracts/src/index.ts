@@ -17,6 +17,7 @@ export const VoiceProviderSchema = z.enum([
   "local-clone",
   "xtts",
   "f5-spanish",
+  "voicebox",
   "offline",
   "fallback",
 ]);
@@ -201,6 +202,15 @@ export const ShotBeatSchema = z.object({
 });
 export type ShotBeat = z.infer<typeof ShotBeatSchema>;
 
+export const DiagramSpecSchema = z.object({
+  kind: z.enum(["timeline", "comparison-bar", "pacing-curve"]),
+  title: z.string().min(1),
+  labels: z.array(z.string().min(1)).min(2),
+  values: z.array(z.number().finite()).min(2),
+  sourceUrl: z.string().url(),
+});
+export type DiagramSpec = z.infer<typeof DiagramSpecSchema>;
+
 export const HyperFrameOverlaySchema = z.object({
   type: HyperFrameOverlayTypeSchema,
   text: z.string(),
@@ -232,6 +242,8 @@ export const ScriptSceneSchema = z.object({
   receiptSourceUrl: z.string().url().optional(),
   censorBeepAtEnd: z.boolean().optional(),
   shortClipCandidate: z.boolean().optional(),
+  diagramSpec: DiagramSpecSchema.optional(),
+  aceStepPrompt: z.string().optional(),
   transitionIn: TransitionTypeSchema.optional(),
   visualEffect: VisualEffectSchema.optional(),
 });
@@ -361,6 +373,8 @@ export const MediaManifestSceneSchema = z.object({
   receiptSourceUrl: z.string().url().optional(),
   censorBeepAtEnd: z.boolean().optional(),
   shortClipCandidate: z.boolean().optional(),
+  diagramSpec: DiagramSpecSchema.optional(),
+  aceStepPrompt: z.string().optional(),
   transitionIn: TransitionTypeSchema.optional(),
   visualEffect: VisualEffectSchema.optional(),
 });

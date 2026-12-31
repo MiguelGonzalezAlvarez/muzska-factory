@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  DiagramSpecSchema,
   EmotionRefSchema,
   FormatModeSchema,
   HyperFramesTemplateIdSchema,
@@ -18,6 +19,7 @@ import {
   TransitionTypeSchema,
   VideoJobRequestSchema,
   VisualEffectSchema,
+  VoiceProviderSchema,
   isProductionDurationCompliant,
 } from "../src/index.ts";
 
@@ -513,5 +515,59 @@ describe("@muzska/contracts schemas", () => {
     expect(manifest.overlayPolicy?.engine).toBe("hyperframes");
     expect(manifest.overlayPolicy?.maxHeroOverlays).toBe(6);
     expect(manifest.scenes[0]?.hyperFrameOverlay.templateId).toBe("essay-timeline");
+  });
+
+  test("joyus22 iter-3 voicebox provider, DiagramSpec (requires sourceUrl), and aceStepPrompt validate", () => {
+    expect(VoiceProviderSchema.parse("voicebox")).toBe("voicebox");
+
+    const diagram = DiagramSpecSchema.parse({
+      kind: "comparison-bar",
+      title: "Metacritic vs User Score",
+      labels: ["Critics", "Users"],
+      values: [92, 89],
+      sourceUrl: "https://www.metacritic.com/game/bloodborne/",
+    });
+    expect(diagram.kind).toBe("comparison-bar");
+    expect(diagram.values).toEqual([92, 89]);
+
+    expect(() =>
+      DiagramSpecSchema.parse({
+        kind: "timeline",
+        title: "Ungrounded Chart",
+        labels: ["2014", "2015"],
+        values: [1, 2],
+      }),
+    ).toThrow();
+
+    const manifest = MediaPipelineManifestSchema.parse({
+      jobId: "job-j22-3",
+      title: "Bloodborne",
+      outputPath: "output/bb.mp4",
+      voiceover: { provider: "voicebox" },
+      captions: {},
+      audio: {},
+      scenes: [
+        {
+          sceneId: "s1",
+          actNumber: 2,
+          narration: "Mira los números reales.",
+          estimatedSeconds: 10,
+          visualCue: "Grounded comparison bar chart",
+          bRollQuery: "Bloodborne Yharnam no commentary",
+          sfxCue: "record-scratch",
+          diagramSpec: diagram,
+          aceStepPrompt: "short gothic brass comedy sting, 120 bpm, stereo",
+          hyperFrameOverlay: {
+            type: "receipt-card",
+            text: "DATOS REALES",
+          },
+        },
+      ],
+    });
+    expect(manifest.voiceover.provider).toBe("voicebox");
+    expect(manifest.scenes[0]?.diagramSpec?.sourceUrl).toBe(
+      "https://www.metacritic.com/game/bloodborne/",
+    );
+    expect(manifest.scenes[0]?.aceStepPrompt).toContain("gothic brass");
   });
 });

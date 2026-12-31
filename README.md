@@ -52,6 +52,9 @@ bun run produce "Monster Hunter World"
 # Fast 2-minute multi-act test preview (great for checking voice + VFX + transitions)
 bun run produce "Monster Hunter World" --preview-minutes 2
 
+# Reference-paced production guided by a studied VIDEO.md blueprint + HyperFrames CLI overlays
+bun run produce "Bloodborne" --reference-blueprint .factory/study/reference-blueprint.json --overlay-engine auto
+
 # Series or movie in 4K (optional --captions to enable burned-in subtitles, --interactive to pause at approval gate)
 bun run produce "The Witcher" --type series --resolution 4k
 bun run produce "Morbius" --type movie --preview-minutes 2
@@ -60,7 +63,7 @@ bun run produce "Morbius" --type movie --preview-minutes 2
 bun run produce "Dark Souls II" --type videogame --dry-run
 ```
 
-### Registry & Media Engine Commands
+### Registry, Reference Study & Clean-Room Shorts Commands
 
 ```bash
 # Inspect and manage @champion / @challenger Style DNA versions
@@ -72,7 +75,12 @@ bun run packages/factory/src/cli.ts registry rollback v1
 # Check installed media tools & run Python engine directly
 cd services/media-engine
 uv run media-engine check-tools
-uv run media-engine study "https://www.youtube.com/watch?v=1vQuHvXX550"
+
+# Study any local MP4 or YouTube URL -> emits VIDEO.md + reference-blueprint.json (rea-video optional + FFmpeg built-in)
+uv run media-engine study "https://www.youtube.com/watch?v=1vQuHvXX550" --blueprint-out ../../.factory/study
+
+# Export up to 5 clean-room vertical 1080x1920 (9:16) Shorts from shortClipCandidate scenes (zero captions by default)
+uv run media-engine export-shorts ../../.factory/runs/<runId>/media-manifest.json --input ../../output/video.mp4 --output-dir ../../output/shorts
 ```
 
 ---
@@ -101,8 +109,14 @@ The factory runs end-to-end even without paid API keys thanks to deterministic o
 | --- | --- |
 | `FIRECRAWL_API_KEY` | Live web scraping & research via Firecrawl |
 | `GEMINI_API_KEY` | LLM script generation & judge scoring via Gemini |
+| `OPENROUTER_API_KEY` | Tier-2 LLM fallback via OpenRouter (`google/gemma-4-31b-it:free`) |
 | `OPENAI_API_KEY` | Alternative LLM script generation provider |
-| `ELEVENLABS_API_KEY` | Optional premium voice synthesis (defaults to `edge-tts` `es-ES-AlvaroNeural`) |
+| `ELEVENLABS_API_KEY` | Optional premium voice synthesis (defaults to `auto` -> `f5-spanish` / `edge-tts`) |
+| `VOICEBOX_API_URL` | Opt-in local/remote MIT `jamiepine/voicebox` HTTP server (`--voice-provider voicebox`) |
+| `ACE_STEP_API_URL` | Opt-in serverless `ACE-Step 1.5` music sting API (falls back to Incompetech stereo BGM) |
+| `MUZSKA_ENABLE_MANIM=1` | Opt-in Manim Cairo CPU renderer for grounded `essay` charts (falls back to Pillow PNG) |
+| `REA_VIDEO_BIN` | Optional path to `JuneYaooo/rea-video` binary for `media-engine study` (`VIDEO.md`) |
+| `HYPERFRAMES_BIN` | Optional path to `heygen-com/hyperframes` CLI for 5 HTML/CSS/SVG hero templates |
 
 ---
 
