@@ -814,6 +814,66 @@ class F5SpanishTTS:
         return batch["single"]
 
 
+class VoiceboxTTS:
+    """Strictly opt-in adapter for local/remote MIT `jamiepine/voicebox` HTTP server.
+
+    Activated ONLY when `VOICEBOX_API_URL` is set and `provider="voicebox"` is selected.
+    Never overrides local `f5-spanish` when `provider="auto"`.
+    """
+
+    name = "voicebox"
+
+    def __init__(
+        self,
+        *,
+        api_url: str | None = None,
+        profile_id: str | None = None,
+    ) -> None:
+        self.api_url = (api_url or os.environ.get("VOICEBOX_API_URL", "")).strip().rstrip("/")
+        self.profile_id = (profile_id or os.environ.get("VOICEBOX_PROFILE_ID", "")).strip() or None
+
+    def is_available(self) -> bool:
+        return self.api_url.startswith(("http://", "https://"))
+
+    def synthesize(
+        self,
+        text: str,
+        output_path: Path,
+        config: VoiceoverConfig,
+        *,
+        target_duration: float | None = None,
+    ) -> SynthesisResult:
+        if not self.is_available():
+            raise RuntimeError("VOICEBOX_API_URL is not configured")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        endpoint = f"{self.api_url}/generate"
+        payload: dict[str, object] = {
+            "text": strip_spoken_beep(text),
+            "language": (config.language or "es").split("-")[0],
+        }
+        if self.profile_id:
+            payload["profile_id"] = self.profile_id
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "audio/wav"},
+            method="POST",
+        )
+        raw_wav = output_path.with_suffix(".voicebox.wav")
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            raw_wav.write_bytes(resp.read())
+
+        LocalVoiceCloneTTS._normalize_to_wav(raw_wav, output_path)
+        raw_wav.unlink(missing_ok=True)
+        actual_dur = probe_audio_duration(output_path)
+        return SynthesisResult(
+            audio_path=output_path,
+            duration_seconds=actual_dur,
+            backend=self.name,
+            word_timings=estimate_word_timings(text, actual_dur),
+        )
+
+
 class VoiceoverSynthesizer:
     """High-level pluggable TTS facade with automatic fallback chain."""
 
@@ -822,6 +882,7 @@ class VoiceoverSynthesizer:
         self.offline_backend = OfflineFFmpegTTS()
         self.f5_spanish_backend = F5SpanishTTS()
         self.local_clone_backend = LocalVoiceCloneTTS()
+        self.voicebox_backend = VoiceboxTTS()
         self.edge_backend = EdgeTTSBackend()
         self.elevenlabs_backend = ElevenLabsTTSBackend()
 
@@ -836,6 +897,7 @@ class VoiceoverSynthesizer:
             "f5-spanish",
             "local-clone",
             "xtts",
+            "voicebox",
             "edge-tts",
             "elevenlabs",
             "offline",
@@ -893,6 +955,8 @@ class VoiceoverSynthesizer:
             config.voice_ref
         ):
             candidates.append(self.local_clone_backend)
+        elif provider == "voicebox" and self.voicebox_backend.is_available():
+            candidates.append(self.voicebox_backend)
         elif provider == "elevenlabs" and self.elevenlabs_backend.is_available():
             candidates.append(self.elevenlabs_backend)
         elif provider == "edge-tts" and self.edge_backend.is_available():

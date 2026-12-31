@@ -633,6 +633,7 @@ class VideoRenderer:
                     m_wav,
                     duration_seconds=max(0.6, rs.duration_seconds),
                     seed=f"{manifest.title}_{idx_s}",
+                    ace_step_prompt=scenes[idx_s].ace_step_prompt,
                 )
                 mood_wavs.append(m_wav)
             bg_music_path = work_dir / "genre_switch_bgm.wav"

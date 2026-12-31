@@ -101,6 +101,19 @@ class ShotBeat(CamelModel):
     purpose: str | None = None
 
 
+class DiagramSpec(CamelModel):
+    """Grounded data-chart specification for essay-mode diagrams (requires sourceUrl)."""
+
+    kind: Literal["timeline", "comparison-bar", "pacing-curve"]
+    title: str = Field(min_length=1)
+    labels: list[str] = Field(min_length=2)
+    values: list[float] = Field(min_length=2)
+    source_url: str = Field(
+        min_length=8,
+        validation_alias=AliasChoices("source_url", "sourceUrl"),
+    )
+
+
 _TS_OVERLAY_TYPE_MAP: dict[str, OverlayKind] = {
     "title-card": OverlayKind.INTRO_CARD,
     "chapter-banner": OverlayKind.CHAPTER_TITLE,
@@ -203,6 +216,7 @@ class VoiceoverConfig(CamelModel):
         "f5-spanish",
         "local-clone",
         "xtts",
+        "voicebox",
         "edge-tts",
         "elevenlabs",
         "gemini",
@@ -308,6 +322,14 @@ class SceneSpec(CamelModel):
     short_clip_candidate: bool = Field(
         default=False,
         validation_alias=AliasChoices("short_clip_candidate", "shortClipCandidate"),
+    )
+    diagram_spec: DiagramSpec | None = Field(
+        default=None,
+        validation_alias=AliasChoices("diagram_spec", "diagramSpec"),
+    )
+    ace_step_prompt: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("ace_step_prompt", "aceStepPrompt"),
     )
     pacing_note: str | None = None
     transition_in: TransitionType | None = Field(

@@ -18,14 +18,16 @@ from pathlib import Path
 from typing import Any
 
 from media_engine.captions import CaptionGenerator
+from media_engine.diagram_renderer import DiagramRenderer
 from media_engine.hyperframes_cli import HyperFramesCliRenderer
 from media_engine.ingestor import MediaIngestor
 from media_engine.models import MediaPipelineManifest, VoiceoverConfig
+from media_engine.music_library import MusicLibrary
 from media_engine.reference_analyzer import ReferenceAnalyzer
 from media_engine.renderer import VideoRenderer
 from media_engine.shorts_exporter import export_shorts
 from media_engine.transcriber import ReferenceTranscriber
-from media_engine.tts import F5SpanishTTS, LocalVoiceCloneTTS, VoiceoverSynthesizer
+from media_engine.tts import F5SpanishTTS, LocalVoiceCloneTTS, VoiceboxTTS, VoiceoverSynthesizer
 
 
 def collect_tool_status() -> dict[str, dict[str, Any]]:
@@ -36,6 +38,9 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
     local_refs = local_clone.resolve_reference_wavs()
     rea_analyzer = ReferenceAnalyzer()
     hf_cli = HyperFramesCliRenderer()
+    voicebox = VoiceboxTTS()
+    music_lib = MusicLibrary(allow_network=False)
+    diagram_renderer = DiagramRenderer()
     resolved_auto = VoiceoverSynthesizer().resolve_auto_provider(VoiceoverConfig(provider="auto"))
     return {
         "auto-voice": {
@@ -117,6 +122,21 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
             "available": rea_analyzer.is_rea_video_available(),
             "fallback": "ffmpeg-blueprint-analyzer",
             "role": "Shot-by-shot VIDEO.md reference blueprint analyzer (Apache-2.0)",
+        },
+        "voicebox": {
+            "available": voicebox.is_available(),
+            "fallback": "f5-spanish / edge-tts",
+            "role": "Optional MIT Voicebox HTTP TTS server (VOICEBOX_API_URL)",
+        },
+        "ace-step-api": {
+            "available": music_lib.is_ace_step_available(),
+            "fallback": "incompetech-music-library",
+            "role": "Optional serverless MIT ACE-Step 1.5 music sting hook (ACE_STEP_API_URL)",
+        },
+        "manim": {
+            "available": diagram_renderer.is_manim_enabled(),
+            "fallback": "pillow-chart-renderer",
+            "role": "Optional Manim Cairo CPU chart renderer (MUZSKA_ENABLE_MANIM=1)",
         },
     }
 
@@ -341,9 +361,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_render.add_argument(
         "--voice-provider",
-        choices=["auto", "f5-spanish", "local-clone", "xtts", "edge-tts", "elevenlabs", "offline"],
+        choices=[
+            "auto",
+            "f5-spanish",
+            "local-clone",
+            "xtts",
+            "voicebox",
+            "edge-tts",
+            "elevenlabs",
+            "offline",
+        ],
         default=None,
-        help="Override manifest voiceover provider (e.g. f5-spanish, local-clone, or xtts)",
+        help="Override manifest voiceover provider (e.g. f5-spanish, voicebox, local-clone)",
     )
     p_render.add_argument(
         "--voice-ref",

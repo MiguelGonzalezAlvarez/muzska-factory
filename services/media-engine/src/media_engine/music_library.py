@@ -8,6 +8,7 @@ when offline/CI or when `allow_network=False`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -182,6 +183,76 @@ class MusicLibrary:
             return None
         return None
 
+    def is_ace_step_available(self) -> bool:
+        api_url = os.environ.get("ACE_STEP_API_URL", "").strip()
+        return api_url.startswith(("http://", "https://"))
+
+    def fetch_ace_step_sting(
+        self,
+        prompt: str,
+        output_wav: Path,
+        *,
+        duration_seconds: float,
+    ) -> tuple[Path, str] | None:
+        """Optional serverless MIT ACE-Step 1.5 music sting hook (strictly opt-in via env)."""
+        api_url = os.environ.get("ACE_STEP_API_URL", "").strip()
+        if not self.allow_network or not api_url.startswith(("http://", "https://")):
+            return None
+        clean_prompt = prompt.strip()
+        if not clean_prompt:
+            return None
+
+        ace_dir = self.cache_dir / "ace-step"
+        ace_dir.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(
+            f"{clean_prompt}:{round(duration_seconds, 1)}".encode()
+        ).hexdigest()[:16]
+        cached_raw = ace_dir / f"ace_{digest}.wav"
+
+        if not (cached_raw.is_file() and cached_raw.stat().st_size > 1000):
+            try:
+                headers = {"Content-Type": "application/json", "Accept": "audio/wav"}
+                api_key = os.environ.get("ACE_STEP_API_KEY", "").strip()
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                req = urllib.request.Request(
+                    api_url,
+                    data=json.dumps(
+                        {"prompt": clean_prompt, "duration_seconds": round(duration_seconds, 2)}
+                    ).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    audio_bytes = resp.read()
+                if len(audio_bytes) > 1000:
+                    cached_raw.write_bytes(audio_bytes)
+            except Exception:
+                return None
+
+        if not cached_raw.is_file():
+            return None
+        output_wav.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            self.ffmpeg_bin,
+            "-y",
+            "-i",
+            str(cached_raw),
+            "-t",
+            f"{max(0.5, duration_seconds):.3f}",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            str(output_wav),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60)
+        if res.returncode == 0 and output_wav.is_file():
+            return (output_wav, f"ace-step:{digest}")
+        return None
+
     def get_mood_bed(
         self,
         mood: str | None,
@@ -189,10 +260,12 @@ class MusicLibrary:
         *,
         duration_seconds: float,
         seed: str = "muzska",
+        ace_step_prompt: str | None = None,
     ) -> tuple[Path, str]:
         """Return `(wav_path, source_tag)` for the requested mood with true stereo width.
 
         - `dead-air` always returns true digital silence (`dead-air-silence`).
+        - If `ACE_STEP_API_URL` is set and `ace_step_prompt` is provided, tries ACE-Step 1.5 first.
         - Real cached/downloaded Incompetech stereo MP3s are trimmed/looped to `duration_seconds`
           with subtle stereo widening (`stereotools=mlev=1.0:slev=1.25`).
         - Falls back to procedural `sfx.generate_music_bed_for_mood` ONLY when offline/CI.
@@ -202,6 +275,11 @@ class MusicLibrary:
         if canonical == "dead-air":
             generate_music_bed_for_mood("dead-air", output_wav, duration_seconds=dur, seed=seed)
             return (output_wav, "dead-air-silence")
+
+        if ace_step_prompt:
+            ace_res = self.fetch_ace_step_sting(ace_step_prompt, output_wav, duration_seconds=dur)
+            if ace_res is not None:
+                return ace_res
 
         # Check pre-cached mood mp3 or fetch from Incompetech.
         fname = self.pick_track_filename(canonical)
