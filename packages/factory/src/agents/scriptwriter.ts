@@ -8,6 +8,7 @@ import {
   type MediaType,
   type MuzskaStyleDNA,
   type Polarity,
+  type ReferenceBlueprint,
   type ResearchDossier,
   type ScriptAct,
   type ScriptDocument,
@@ -37,6 +38,7 @@ export type ScriptFetchLike = (
 export interface ScriptwriterOptions extends TieredLlmOptions {
   jobId?: string;
   minDurationMinutes?: number;
+  referenceBlueprint?: ReferenceBlueprint;
   forceDeterministic?: boolean;
 }
 
@@ -71,6 +73,7 @@ interface SceneBlueprint {
   musicMood: string;
   emotionRef?: EmotionRef;
   censorBeepAtEnd?: boolean;
+  shortClipCandidate?: boolean;
   receiptSourceUrl?: string;
   transitionIn: TransitionType;
   visualEffect: VisualEffect;
@@ -484,6 +487,7 @@ function buildDeterministicActs(
         sfxCue: "record-scratch",
         musicMood: "synth-funk",
         emotionRef: isPraiseEssay ? "calm" : "hype",
+        shortClipCandidate: true,
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(0),
@@ -683,6 +687,7 @@ function buildDeterministicActs(
         animation: "none",
         sfxCue: "vine-boom",
         musicMood: "salsa-ironic",
+        shortClipCandidate: true,
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(2),
@@ -835,6 +840,7 @@ function buildDeterministicActs(
         musicMood: "dead-air",
         emotionRef: "rant",
         censorBeepAtEnd: true,
+        shortClipCandidate: true,
         transitionIn: "hard-cut",
         visualEffect: "shake",
         bRollQuery: q(3),
@@ -1023,6 +1029,7 @@ function buildDeterministicActs(
         animation: "none",
         sfxCue: "vine-boom",
         musicMood: "dead-air",
+        shortClipCandidate: true,
         transitionIn: "hard-cut",
         visualEffect: "none",
         bRollQuery: q(7),
@@ -1650,8 +1657,20 @@ function buildShotBeatsForScene(
   sceneSeconds: number,
   baseQuery: string,
   sceneIndex: number,
+  referenceBlueprint?: ReferenceBlueprint,
 ): ShotBeat[] {
-  const beatCount = Math.max(2, Math.min(6, Math.round(sceneSeconds / 4)));
+  const targetBeatSec = referenceBlueprint
+    ? Math.max(
+        1.8,
+        Math.min(
+          8.0,
+          referenceBlueprint.medianShotSeconds ??
+            (referenceBlueprint.cutsPerMinute > 0 ? 60 / referenceBlueprint.cutsPerMinute : 4.0),
+        ),
+      )
+    : 4.0;
+  const maxBeats = referenceBlueprint ? 10 : 6;
+  const beatCount = Math.max(1, Math.min(maxBeats, Math.round(sceneSeconds / targetBeatSec)));
   const beatDuration = Number((sceneSeconds / beatCount).toFixed(2));
   const entities = dossier.bossesOrCharacters ?? [];
   const mechanics = dossier.mechanics ?? [];
@@ -1675,7 +1694,7 @@ function buildShotBeatsForScene(
     }
     beats.push({
       query,
-      durationSeconds: Math.max(1.5, Math.min(6.0, beatDuration)),
+      durationSeconds: Math.max(1.5, Math.min(12.0, beatDuration)),
       purpose: purposes[i % purposes.length],
     });
   }
@@ -1692,6 +1711,7 @@ function compileActsToScriptDocument(
   jobId: string,
   targetMinSeconds: number,
   generationMode: "llm" | "deterministic-fallback",
+  referenceBlueprint?: ReferenceBlueprint,
 ): ScriptDocument {
   const effectiveWpm = getEffectiveWpm(style.pacing.targetWpm || DEFAULT_TARGET_WPM);
   const workingActs = blueprints.map((act) => ({
@@ -1913,7 +1933,13 @@ function compileActsToScriptDocument(
         act.actNumber,
         scene.bRollQuery,
       );
-      const shotBeats = buildShotBeatsForScene(dossier, seconds, distinctQuery, globalSceneIndex);
+      const shotBeats = buildShotBeatsForScene(
+        dossier,
+        seconds,
+        distinctQuery,
+        globalSceneIndex,
+        referenceBlueprint,
+      );
       const emotionRef = inferEmotionRef(scene, act.actNumber);
       globalSceneIndex += 1;
 
@@ -1939,6 +1965,7 @@ function compileActsToScriptDocument(
         visualEffect: scene.visualEffect,
         emotionRef,
         shotBeats,
+        ...(scene.shortClipCandidate ? { shortClipCandidate: true } : {}),
         ...(scene.receiptSourceUrl ? { receiptSourceUrl: scene.receiptSourceUrl } : {}),
         ...(scene.censorBeepAtEnd !== undefined ? { censorBeepAtEnd: scene.censorBeepAtEnd } : {}),
         bRollQuery: distinctQuery,
@@ -1979,6 +2006,7 @@ export function buildLlmPrompt(
   style: MuzskaStyleDNA,
   minSeconds: number,
   jobId: string,
+  referenceBlueprint?: ReferenceBlueprint,
 ): string {
   const effectiveWpm = getEffectiveWpm(style.pacing.targetWpm);
   const minWords = Math.max(
@@ -2033,6 +2061,12 @@ export function buildLlmPrompt(
     "- CERO frases repetidas verbatim y CERO copy-paste enciclopédico de Wikipedia.",
     `- PROHIBIDO usar clichés de IA: ${style.voice.forbiddenCliches.join(", ")}.`,
     "- Acto 5 debe incluir una concesión sincera basada en dossier.redeemingQualities.",
+    "- Marca entre 3 y 5 escenas de máximo impacto con shortClipCandidate: true para recortes verticales.",
+    ...(referenceBlueprint
+      ? [
+          `- Ritmo de referencia (ReferenceBlueprint): apunta a ~${referenceBlueprint.cutsPerMinute.toFixed(1)} CPM${referenceBlueprint.medianShotSeconds ? ` (plano mediano ~${referenceBlueprint.medianShotSeconds.toFixed(1)}s)` : ""}${referenceBlueprint.summary ? ` — ${referenceBlueprint.summary}` : ""}.`,
+        ]
+      : []),
     `- jobId: "${jobId}", styleVersion: "${style.version}", generationMode: "llm".`,
     `Dossier de investigación: ${JSON.stringify(dossier)}`,
     "Devuelve únicamente el objeto JSON válido sin bloques de markdown.",
@@ -2062,7 +2096,7 @@ export class MuzskaScriptwriter {
   async generate(
     dossier: ResearchDossier,
     style: MuzskaStyleDNA = DEFAULT_MUZSKA_STYLE_DNA,
-    options: Pick<ScriptwriterOptions, "jobId" | "minDurationMinutes"> = {},
+    options: Pick<ScriptwriterOptions, "jobId" | "minDurationMinutes" | "referenceBlueprint"> = {},
   ): Promise<ScriptDocument> {
     const jobId = options.jobId ?? `job_${Date.now()}`;
     const minSeconds = Math.max(
@@ -2071,7 +2105,7 @@ export class MuzskaScriptwriter {
     );
 
     if (!this.forceDeterministic) {
-      const prompt = buildLlmPrompt(dossier, style, minSeconds, jobId);
+      const prompt = buildLlmPrompt(dossier, style, minSeconds, jobId, options.referenceBlueprint);
       const llmRes = await this.llmClient.generateJson(
         prompt,
         "Eres un guionista experto en el estilo real de Muzska89.",
@@ -2100,6 +2134,7 @@ export class MuzskaScriptwriter {
       jobId,
       minSeconds,
       "deterministic-fallback",
+      options.referenceBlueprint,
     );
   }
 

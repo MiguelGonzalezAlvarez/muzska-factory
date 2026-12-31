@@ -288,6 +288,7 @@ export function buildMediaManifest(
       ...(scene.visualEffect ? { visualEffect: scene.visualEffect } : {}),
       ...(scene.emotionRef ? { emotionRef: scene.emotionRef } : {}),
       ...(scene.shotBeats ? { shotBeats: scene.shotBeats } : {}),
+      ...(scene.shortClipCandidate ? { shortClipCandidate: true } : {}),
       ...(scene.receiptSourceUrl ? { receiptSourceUrl: scene.receiptSourceUrl } : {}),
       ...(scene.censorBeepAtEnd !== undefined ? { censorBeepAtEnd: scene.censorBeepAtEnd } : {}),
       hyperFrameOverlay: scene.hyperFrameOverlay,

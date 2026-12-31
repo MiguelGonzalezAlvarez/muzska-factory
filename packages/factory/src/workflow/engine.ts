@@ -11,6 +11,8 @@ import {
   type ModelVersion,
   ModelVersionSchema,
   type MuzskaStyleDNA,
+  type ReferenceBlueprint,
+  ReferenceBlueprintSchema,
   type ResearchDossier,
   ResearchDossierSchema,
   type ScriptDocument,
@@ -86,6 +88,7 @@ export interface QualityGateReport {
 }
 
 export interface WorkflowArtifacts {
+  referenceBlueprint?: ReferenceBlueprint;
   styleVersion?: string;
   styleDna?: MuzskaStyleDNA;
   researchDossier?: ResearchDossier;
@@ -461,6 +464,17 @@ export class MuzskaFactoryEngine {
     const stageExecutors: Record<FactoryStage, () => Promise<string | undefined>> = {
       Intake: async () => {
         const validated = VideoJobRequestSchema.parse(request);
+        if (validated.referenceBlueprintPath) {
+          const bpPath = resolve(this.workspaceRoot, validated.referenceBlueprintPath);
+          if (!existsSync(bpPath)) {
+            throw new Error(`Reference blueprint not found: ${bpPath}`);
+          }
+          const parsedBp = ReferenceBlueprintSchema.parse(
+            JSON.parse(await readFile(bpPath, "utf8")),
+          );
+          artifacts.referenceBlueprint = parsedBp;
+          await persistArtifact("reference-blueprint.json", parsedBp);
+        }
         return persistArtifact("intake-request.json", validated);
       },
 
@@ -513,6 +527,7 @@ export class MuzskaFactoryEngine {
           script = await writer.generate(artifacts.researchDossier, artifacts.styleDna, {
             jobId: runId,
             minDurationMinutes: request.minDurationMinutes,
+            referenceBlueprint: artifacts.referenceBlueprint,
           });
         }
         artifacts.script = script;

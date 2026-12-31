@@ -31,6 +31,7 @@ export interface ProduceCliCommand {
   voiceRef?: string;
   voiceRefText?: string;
   scriptFile?: string;
+  referenceBlueprintPath?: string;
   captions: boolean;
   autoApprove: boolean;
   dryRun: boolean;
@@ -88,6 +89,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
     let voiceRef: string | undefined;
     let voiceRefText: string | undefined;
     let scriptFile: string | undefined;
+    let referenceBlueprintPath: string | undefined;
     let captions = false;
     let autoApprove = true;
     let dryRun = false;
@@ -133,6 +135,13 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
         const val = args[++i];
         if (!val) throw new Error("--script-file requires a path to a ScriptDocument JSON file");
         scriptFile = val;
+      } else if (arg === "--reference-blueprint") {
+        const val = args[++i];
+        if (!val)
+          throw new Error(
+            "--reference-blueprint requires a path to a ReferenceBlueprint JSON file",
+          );
+        referenceBlueprintPath = val;
       } else if (arg === "--captions") {
         captions = true;
       } else if (arg === "--auto") {
@@ -170,6 +179,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
       ...(voiceRef ? { voiceRef } : {}),
       ...(voiceRefText ? { voiceRefText } : {}),
       ...(scriptFile ? { scriptFile } : {}),
+      ...(referenceBlueprintPath ? { referenceBlueprintPath } : {}),
       captions,
       autoApprove,
       dryRun,
@@ -262,7 +272,7 @@ export function formatHelpText(): string {
     "Muzska89 'Poniendo a Parir' AI Video Software Factory CLI",
     "",
     "Usage:",
-    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 13] [--preview-minutes <N>] [--resolution 1080p|4k] [--style @champion] [--voice-provider auto|f5-spanish|local-clone|edge-tts|elevenlabs|gemini|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--captions] [--interactive] [--dry-run] [--json]',
+    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 13] [--preview-minutes <N>] [--resolution 1080p|4k] [--style @champion] [--voice-provider auto|f5-spanish|local-clone|edge-tts|elevenlabs|gemini|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--reference-blueprint <path>] [--captions] [--interactive] [--dry-run] [--json]',
     "  resume <runId> [--json]",
     "  status <runId> [--json]",
     "  registry list [--json]",
@@ -325,6 +335,7 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
       voiceProvider: parsed.voiceProvider,
       voiceRef: parsed.voiceRef,
       voiceRefText: parsed.voiceRefText,
+      referenceBlueprintPath: parsed.referenceBlueprintPath,
       autoApprove: parsed.autoApprove,
       dryRun: parsed.dryRun,
     });
