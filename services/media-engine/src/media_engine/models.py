@@ -122,6 +122,22 @@ _TS_ANIMATION_MAP: dict[str, KeyframeMotion] = {
 }
 
 
+HyperFramesTemplateId = Literal[
+    "receipt-reveal",
+    "scorecard-stamp",
+    "callout-arrow",
+    "essay-timeline",
+    "ps2-gag",
+]
+
+
+class OverlayRenderPolicy(CamelModel):
+    """CPU-safe rendering policy capping expensive HyperFrames CLI hero overlays."""
+
+    engine: Literal["auto", "hyperframes", "pillow"] = "auto"
+    max_hero_overlays: int = Field(default=8, ge=0, le=12)
+
+
 class HyperFrameOverlaySpec(CamelModel):
     """Specification for a HyperFrames motion graphic or title card.
 
@@ -147,6 +163,10 @@ class HyperFrameOverlaySpec(CamelModel):
     score: str | None = Field(default=None, max_length=96)
     accent_color: str = Field(default="#E63946", pattern=r"^#[0-9A-Fa-f]{6}$")
     engine: Literal["auto", "hyperframes", "pillow"] | None = None
+    template_id: HyperFramesTemplateId | None = Field(
+        default=None,
+        validation_alias=AliasChoices("template_id", "templateId"),
+    )
     motion: KeyframeMotion = Field(
         default=KeyframeMotion.PUNCH_ZOOM,
         validation_alias=AliasChoices("motion", "animation"),
@@ -327,6 +347,10 @@ class MediaPipelineManifest(CamelModel):
     audio_mix: AudioMixConfig = Field(
         default_factory=AudioMixConfig,
         validation_alias=AliasChoices("audio_mix", "audioMix", "audio"),
+    )
+    overlay_policy: OverlayRenderPolicy = Field(
+        default_factory=OverlayRenderPolicy,
+        validation_alias=AliasChoices("overlay_policy", "overlayPolicy"),
     )
     scenes: list[SceneSpec] = Field(min_length=1)
     research_metadata: dict[str, Any] = Field(default_factory=dict)

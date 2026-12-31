@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; background: transparent; overflow: hidden;
+      font-family: "DejaVu Sans", system-ui, sans-serif;
+    }
+    .panel {
+      position: absolute; left: 140px; right: 140px; bottom: 140px;
+      background: rgba(10, 12, 18, 0.88); border-top: 5px solid {{ACCENT}};
+      padding: 28px 44px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
+    }
+    .badge { color: #ffd166; font-size: 24px; font-weight: 800; letter-spacing: 0.1em; }
+    .title { color: #fff; font-size: 46px; font-weight: 900; margin: 8px 0 18px; }
+    .track { position: relative; height: 6px; background: rgba(255, 255, 255, 0.25); margin: 18px 0; }
+    .fill { width: 68%; height: 100%; background: {{ACCENT}}; }
+    .sub { color: #dbe2ef; font-size: 28px; }
+  </style>
+</head>
+<body>
+  <div class="panel" data-template="essay-timeline">
+    <div class="badge">{{BADGE}}</div>
+    <div class="title">{{TITLE}}</div>
+    <div class="track"><div class="fill"></div></div>
+    <div class="sub">{{SUBTITLE}}</div>
+  </div>
+</body>
+</html>

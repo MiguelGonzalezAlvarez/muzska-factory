@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; background: transparent; overflow: hidden;
+      font-family: "DejaVu Sans", system-ui, sans-serif;
+    }
+    .stamp {
+      position: absolute; left: 50%; top: 50%;
+      transform: translate(-50%, -50%) rotate(-4deg);
+      padding: 36px 56px; background: rgba(12, 12, 18, 0.92);
+      border: 8px solid {{ACCENT}}; box-shadow: 16px 16px 0 rgba(0, 0, 0, 0.85);
+      text-align: center; max-width: 1320px;
+      animation: slam 0.18s ease-out forwards;
+    }
+    .badge { color: #ffd166; font-size: 28px; font-weight: 800; letter-spacing: 0.12em; }
+    .title { color: #fff; font-size: 62px; font-weight: 900; margin-top: 10px; text-transform: uppercase; }
+    .score { color: {{ACCENT}}; font-size: 86px; font-weight: 900; margin: 14px 0; }
+    .sub { color: #e2e8f0; font-size: 32px; }
+    @keyframes slam {
+      from { transform: translate(-50%, -50%) scale(1.28) rotate(-8deg); opacity: 0; }
+      to { transform: translate(-50%, -50%) scale(1) rotate(-4deg); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stamp" data-template="scorecard-stamp">
+    <div class="badge">{{BADGE}}</div>
+    <div class="title">{{TITLE}}</div>
+    <div class="score">{{SCORE}}</div>
+    <div class="sub">{{SUBTITLE}}</div>
+  </div>
+</body>
+</html>

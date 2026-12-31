@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; background: transparent; overflow: hidden;
+      font-family: "DejaVu Sans Mono", monospace;
+    }
+    .ps2 {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 1120px; padding: 48px 56px;
+      background: linear-gradient(180deg, rgba(12, 34, 96, 0.94), rgba(6, 12, 38, 0.96));
+      border: 4px solid #38d0ff; box-shadow: 0 0 36px rgba(56, 208, 255, 0.45);
+      text-align: center;
+    }
+    .badge { color: #38d0ff; font-size: 26px; letter-spacing: 0.18em; font-weight: 700; }
+    .title { color: #ffffff; font-size: 58px; font-weight: 900; margin: 18px 0; text-shadow: 4px 4px 0 #000; }
+    .sub { color: #cbd5e1; font-size: 30px; }
+  </style>
+</head>
+<body>
+  <div class="ps2" data-template="ps2-gag">
+    <div class="badge">{{BADGE}}</div>
+    <div class="title">{{TITLE}}</div>
+    <div class="sub">{{SUBTITLE}}</div>
+  </div>
+</body>
+</html>

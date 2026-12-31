@@ -18,10 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from media_engine.captions import CaptionGenerator
+from media_engine.hyperframes_cli import HyperFramesCliRenderer
 from media_engine.ingestor import MediaIngestor
 from media_engine.models import MediaPipelineManifest, VoiceoverConfig
 from media_engine.reference_analyzer import ReferenceAnalyzer
 from media_engine.renderer import VideoRenderer
+from media_engine.shorts_exporter import export_shorts
 from media_engine.transcriber import ReferenceTranscriber
 from media_engine.tts import F5SpanishTTS, LocalVoiceCloneTTS, VoiceoverSynthesizer
 
@@ -33,6 +35,7 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
     local_clone = LocalVoiceCloneTTS()
     local_refs = local_clone.resolve_reference_wavs()
     rea_analyzer = ReferenceAnalyzer()
+    hf_cli = HyperFramesCliRenderer()
     resolved_auto = VoiceoverSynthesizer().resolve_auto_provider(VoiceoverConfig(provider="auto"))
     return {
         "auto-voice": {
@@ -100,6 +103,11 @@ def collect_tool_status() -> dict[str, dict[str, Any]]:
         "hyperframes": {
             "available": importlib.util.find_spec("PIL") is not None,
             "role": "Motion graphics, title cards & sarcastic popups (Pillow + SVG)",
+        },
+        "hyperframes-cli": {
+            "available": hf_cli.is_available(),
+            "fallback": "pillow-hyperframes",
+            "role": "Apache-2.0 HTML/CSS/SVG hero overlays (heygen-com/hyperframes)",
         },
         "video-use": {
             "available": True,
@@ -232,6 +240,45 @@ def cmd_render(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_shorts(args: argparse.Namespace) -> int:
+    manifest_path = Path(args.manifest).resolve()
+    if not manifest_path.exists():
+        print(f"Error: manifest not found: {manifest_path}", file=sys.stderr)
+        return 1
+    input_video = Path(args.input).resolve()
+    if not input_video.exists():
+        print(f"Error: input video not found: {input_video}", file=sys.stderr)
+        return 1
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = MediaPipelineManifest.model_validate(raw)
+    out_dir = Path(args.output_dir).resolve()
+    shorts = export_shorts(
+        input_video,
+        manifest,
+        out_dir,
+        max_shorts=args.max_shorts,
+        burn_captions=bool(args.captions),
+    )
+    print(
+        json.dumps(
+            [
+                {
+                    "sceneId": s.scene_id,
+                    "outputPath": str(s.output_path),
+                    "startSeconds": s.start_seconds,
+                    "durationSeconds": s.duration_seconds,
+                    "width": s.width,
+                    "height": s.height,
+                }
+                for s in shorts
+            ],
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="media-engine",
@@ -315,6 +362,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Opt-in: enable and burn in WhisperX/fallback ASS captions (disabled by default)",
     )
     p_render.set_defaults(func=cmd_render)
+
+    p_shorts = sub.add_parser(
+        "export-shorts",
+        help="Clean-room 9:16 (1080x1920) vertical Shorts exporter from a rendered 16:9 MP4",
+    )
+    p_shorts.add_argument("manifest", help="Path to MediaPipelineManifest JSON")
+    p_shorts.add_argument("--input", "-i", required=True, help="Rendered 16:9 input MP4 path")
+    p_shorts.add_argument(
+        "--output-dir", "-o", default="./shorts", help="Output directory for 1080x1920 Shorts"
+    )
+    p_shorts.add_argument(
+        "--max-shorts", type=int, default=5, help="Maximum Shorts clips to export (default 5)"
+    )
+    p_shorts.add_argument(
+        "--captions",
+        action="store_true",
+        default=False,
+        help="Opt-in: burn Impact commentary captions on Shorts (disabled by default)",
+    )
+    p_shorts.set_defaults(func=cmd_export_shorts)
 
     return parser
 

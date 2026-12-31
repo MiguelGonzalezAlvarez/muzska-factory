@@ -26,6 +26,7 @@ from media_engine.captions import CaptionGenerator
 from media_engine.clip_editor import ClipEditor
 from media_engine.ffmpeg_pro import measure_two_pass_loudnorm_filter
 from media_engine.hyperframes import HyperFramesGenerator, build_overlay_filter_complex
+from media_engine.hyperframes_cli import HyperFramesCliRenderer, should_use_hyperframes_cli
 from media_engine.ingestor import MediaIngestor
 from media_engine.mastering import (
     apply_optional_matchering,
@@ -266,6 +267,8 @@ class VideoRenderer:
         trailing_breath_seconds: float = 0.0,
         transition_in: TransitionType = TransitionType.HARD_CUT,
         visual_effect: VisualEffect = VisualEffect.NONE,
+        use_hyperframes_cli: bool = False,
+        hyperframes_cli: HyperFramesCliRenderer | None = None,
     ) -> _RenderedScene:
         raw_wav = work_dir / f"vo_raw_{idx:03d}_{scene.scene_id}.wav"
         target_dur = min(scene.estimated_seconds, 2.0) if smoke else None
@@ -408,15 +411,25 @@ class VideoRenderer:
 
         # Composite HyperFrames overlay ON TOP of B-roll + VFX so typography stays razor sharp.
         if scene.hyper_frame_overlay is not None and scene.hyper_frame_overlay.is_visible:
-            rendered_overlay = hyperframes.render_overlay(
-                scene.hyper_frame_overlay,
-                name=f"overlay_{idx:03d}_{scene.scene_id}",
-                resolution=manifest.resolution,
-            )
+            overlay_png: Path | None = None
+            if use_hyperframes_cli and hyperframes_cli is not None:
+                overlay_png = hyperframes_cli.render_hero_overlay(
+                    scene.hyper_frame_overlay,
+                    work_dir / "overlays" / f"hf_cli_{idx:03d}_{scene.scene_id}.png",
+                    work_dir=work_dir / "overlays",
+                    resolution=manifest.resolution,
+                )
+            if overlay_png is None:
+                rendered_overlay = hyperframes.render_overlay(
+                    scene.hyper_frame_overlay,
+                    name=f"overlay_{idx:03d}_{scene.scene_id}",
+                    resolution=manifest.resolution,
+                )
+                overlay_png = rendered_overlay.png_path
             overlay_scene = work_dir / f"scene_comp_{idx:03d}_{scene.scene_id}.mp4"
             self._apply_overlay(
                 composited_scene,
-                rendered_overlay.png_path,
+                overlay_png,
                 overlay_scene,
                 spec=scene.hyper_frame_overlay,
                 scene_duration=total_scene_dur,
@@ -468,6 +481,26 @@ class VideoRenderer:
             ffmpeg_bin=self.ffmpeg_bin,
         )
         hyperframes = HyperFramesGenerator(work_dir / "overlays")
+        hyperframes_cli = HyperFramesCliRenderer()
+
+        # Pre-assign HyperFrames CLI hero budget strictly <= overlay_policy.max_hero_overlays.
+        use_hf_cli_flags: list[bool] = []
+        hero_budget_used = 0
+        for scene in scenes:
+            if (
+                not smoke
+                and scene.hyper_frame_overlay is not None
+                and scene.hyper_frame_overlay.is_visible
+                and should_use_hyperframes_cli(
+                    scene.hyper_frame_overlay,
+                    manifest.overlay_policy,
+                    rendered_hero_count=hero_budget_used,
+                )
+            ):
+                use_hf_cli_flags.append(True)
+                hero_budget_used += 1
+            else:
+                use_hf_cli_flags.append(False)
 
         # For f5-spanish / local-clone / xtts, load model once per batch to keep RAM low & fast.
         presynth_map: dict[int, SynthesisResult] = {}
@@ -538,6 +571,8 @@ class VideoRenderer:
                         trailing_breath_seconds=breath_gaps[idx],
                         transition_in=resolved_transitions[idx],
                         visual_effect=resolved_effects[idx],
+                        use_hyperframes_cli=use_hf_cli_flags[idx],
+                        hyperframes_cli=hyperframes_cli,
                     )
                     for idx, scene in enumerate(scenes)
                 ]
@@ -556,6 +591,8 @@ class VideoRenderer:
                     trailing_breath_seconds=breath_gaps[idx],
                     transition_in=resolved_transitions[idx],
                     visual_effect=resolved_effects[idx],
+                    use_hyperframes_cli=use_hf_cli_flags[idx],
+                    hyperframes_cli=hyperframes_cli,
                 )
                 for idx, scene in enumerate(scenes)
             ]

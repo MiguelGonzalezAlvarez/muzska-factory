@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; background: transparent; overflow: hidden;
+      font-family: Impact, "DejaVu Sans", sans-serif;
+    }
+    .callout {
+      position: absolute; right: 120px; top: 140px; max-width: 720px; text-align: right;
+    }
+    .label {
+      color: #ffffff; font-size: 56px; font-weight: 900; text-transform: uppercase;
+      -webkit-text-stroke: 3px #000000; text-shadow: 5px 5px 0 #000000;
+    }
+    .sub {
+      color: #ffd166; font-size: 32px; font-weight: 800; margin-top: 8px;
+      -webkit-text-stroke: 2px #000000; text-shadow: 3px 3px 0 #000000;
+    }
+    svg.arrow {
+      position: absolute; right: 420px; top: 280px; width: 320px; height: 220px;
+      filter: drop-shadow(4px 4px 0 #000);
+    }
+  </style>
+</head>
+<body>
+  <div class="callout" data-template="callout-arrow">
+    <div class="label">{{TITLE}}</div>
+    <div class="sub">{{SUBTITLE}}</div>
+  </div>
+  <svg class="arrow" viewBox="0 0 320 220" xmlns="http://www.w3.org/2000/svg">
+    <path d="M295 20 C 210 40, 145 95, 55 175" fill="none" stroke="#FFD166" stroke-width="14" stroke-linecap="round"/>
+    <polygon points="32,195 92,182 56,136" fill="#FFD166" stroke="#000" stroke-width="4"/>
+  </svg>
+</body>
+</html>
