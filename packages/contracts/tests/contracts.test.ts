@@ -7,7 +7,9 @@ import {
   MIN_PRODUCTION_DURATION_SECONDS,
   MediaPipelineManifestSchema,
   MuzskaStyleDNASchema,
+  OverlayEngineSchema,
   PolaritySchema,
+  ReferenceBlueprintSchema,
   ResearchDossierSchema,
   ScriptDocumentSchema,
   ShotBeatSchema,
@@ -415,5 +417,59 @@ describe("@muzska/contracts schemas", () => {
     expect(script.acts[0]?.scenes[0]?.emotionRef).toBe("hype");
     expect(script.acts[0]?.scenes[0]?.shotBeats).toHaveLength(2);
     expect(script.acts[0]?.scenes[0]?.censorBeepAtEnd).toBe(true);
+  });
+
+  test("joyus22 iter-1 OverlayEngine, ReferenceBlueprint, referenceBlueprintPath, and shortClipCandidate validate", () => {
+    expect(OverlayEngineSchema.parse("hyperframes")).toBe("hyperframes");
+    expect(OverlayEngineSchema.parse("pillow")).toBe("pillow");
+    expect(OverlayEngineSchema.parse("auto")).toBe("auto");
+
+    const blueprint = ReferenceBlueprintSchema.parse({
+      sourcePath: "~/Videos/ref.mp4",
+      durationSeconds: 240,
+      cutsPerMinute: 12.5,
+      medianShotSeconds: 3.1,
+      lufs: -12.1,
+      lra: 10.2,
+      shotCount: 50,
+      summary: "Fast-paced Poniendo a Parir structure",
+      blueprintMarkdownPath: ".factory/runs/r1/VIDEO.md",
+    });
+    expect(blueprint.cutsPerMinute).toBe(12.5);
+    expect(blueprint.shotCount).toBe(50);
+
+    const job = VideoJobRequestSchema.parse({
+      title: "Dark Souls II",
+      referenceBlueprintPath: ".factory/runs/r1/reference-blueprint.json",
+    });
+    expect(job.referenceBlueprintPath).toBe(".factory/runs/r1/reference-blueprint.json");
+
+    const manifest = MediaPipelineManifestSchema.parse({
+      jobId: "job-j22-1",
+      title: "Dark Souls II",
+      outputPath: "output/ds2.mp4",
+      voiceover: {},
+      captions: {},
+      audio: {},
+      scenes: [
+        {
+          sceneId: "s1",
+          actNumber: 1,
+          narration: "Un ascensor que sube a un volcán.",
+          estimatedSeconds: 8,
+          visualCue: "Hero receipt overlay",
+          bRollQuery: "Dark Souls 2 Earthen Peak elevator no commentary",
+          sfxCue: "record-scratch",
+          shortClipCandidate: true,
+          hyperFrameOverlay: {
+            type: "receipt-card",
+            text: "FÍSICA CUÁNTICA",
+            engine: "hyperframes",
+          },
+        },
+      ],
+    });
+    expect(manifest.scenes[0]?.shortClipCandidate).toBe(true);
+    expect(manifest.scenes[0]?.hyperFrameOverlay.engine).toBe("hyperframes");
   });
 });

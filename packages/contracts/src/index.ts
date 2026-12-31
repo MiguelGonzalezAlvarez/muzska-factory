@@ -35,8 +35,25 @@ export const VideoJobRequestSchema = z.object({
   voiceProvider: VoiceProviderSchema.optional(),
   voiceRef: z.string().trim().min(1).optional(),
   voiceRefText: z.string().trim().min(1).optional(),
+  referenceBlueprintPath: z.string().optional(),
 });
 export type VideoJobRequest = z.infer<typeof VideoJobRequestSchema>;
+
+export const OverlayEngineSchema = z.enum(["auto", "hyperframes", "pillow"]);
+export type OverlayEngine = z.infer<typeof OverlayEngineSchema>;
+
+export const ReferenceBlueprintSchema = z.object({
+  sourcePath: z.string().min(1),
+  durationSeconds: z.number().positive(),
+  cutsPerMinute: z.number().nonnegative(),
+  medianShotSeconds: z.number().positive().optional(),
+  lufs: z.number().optional(),
+  lra: z.number().optional(),
+  shotCount: z.number().int().nonnegative().optional(),
+  summary: z.string().optional(),
+  blueprintMarkdownPath: z.string().optional(),
+});
+export type ReferenceBlueprint = z.infer<typeof ReferenceBlueprintSchema>;
 
 export const ComedicStructureSchema = z.object({
   name: z.string().min(1),
@@ -177,6 +194,7 @@ export const HyperFrameOverlaySchema = z.object({
   score: z.string().optional(),
   badge: z.string().optional(),
   durationSeconds: z.number().positive().optional(),
+  engine: OverlayEngineSchema.optional(),
 });
 export type HyperFrameOverlay = z.infer<typeof HyperFrameOverlaySchema>;
 
@@ -197,6 +215,7 @@ export const ScriptSceneSchema = z.object({
   shotBeats: z.array(ShotBeatSchema).optional(),
   receiptSourceUrl: z.string().url().optional(),
   censorBeepAtEnd: z.boolean().optional(),
+  shortClipCandidate: z.boolean().optional(),
   transitionIn: TransitionTypeSchema.optional(),
   visualEffect: VisualEffectSchema.optional(),
 });
@@ -325,6 +344,7 @@ export const MediaManifestSceneSchema = z.object({
   shotBeats: z.array(ShotBeatSchema).optional(),
   receiptSourceUrl: z.string().url().optional(),
   censorBeepAtEnd: z.boolean().optional(),
+  shortClipCandidate: z.boolean().optional(),
   transitionIn: TransitionTypeSchema.optional(),
   visualEffect: VisualEffectSchema.optional(),
 });
