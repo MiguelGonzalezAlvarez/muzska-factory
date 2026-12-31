@@ -11,6 +11,7 @@ import {
   type ModelVersion,
   ModelVersionSchema,
   type MuzskaStyleDNA,
+  type OverlayEngine,
   type ReferenceBlueprint,
   ReferenceBlueprintSchema,
   type ResearchDossier,
@@ -164,6 +165,7 @@ export interface FactoryEngineOptions {
   approvalGates?: FactoryStage[];
   autoApprove?: boolean;
   captions?: boolean;
+  overlayEngine?: OverlayEngine;
   scriptFile?: string;
   onApprovalRequired?: ApprovalHandler;
   onEvent?: (event: TelemetryEvent) => void;
@@ -263,6 +265,7 @@ export class MuzskaFactoryEngine {
   private readonly approvalGates: Set<FactoryStage>;
   private readonly autoApprove: boolean;
   private readonly captions: boolean;
+  private readonly overlayEngine?: OverlayEngine;
   private readonly scriptFile?: string;
   private readonly onApprovalRequired?: ApprovalHandler;
   private readonly onEvent?: (event: TelemetryEvent) => void;
@@ -290,6 +293,7 @@ export class MuzskaFactoryEngine {
     this.approvalGates = new Set<FactoryStage>(options.approvalGates ?? ["AssetProduction"]);
     this.autoApprove = options.autoApprove ?? false;
     this.captions = options.captions ?? false;
+    this.overlayEngine = options.overlayEngine;
     this.scriptFile = options.scriptFile ? resolve(options.scriptFile) : undefined;
     this.onApprovalRequired = options.onApprovalRequired;
     this.onEvent = options.onEvent;
@@ -609,7 +613,7 @@ export class MuzskaFactoryEngine {
           request,
           artifacts.styleDna,
           outputPath,
-          { captions: this.captions },
+          { captions: this.captions, overlayEngine: this.overlayEngine },
         );
         artifacts.mediaManifest = manifest;
         return persistArtifact("media-manifest.json", manifest);

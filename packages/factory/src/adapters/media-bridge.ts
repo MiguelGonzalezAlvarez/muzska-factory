@@ -8,6 +8,7 @@ import {
   type MediaPipelineManifest,
   MediaPipelineManifestSchema,
   type MuzskaStyleDNA,
+  type OverlayEngine,
   type ScriptDocument,
   type VideoJobRequest,
   type VoiceProvider,
@@ -262,6 +263,8 @@ export function selectPreviewScenes(
 
 export interface BuildMediaManifestOptions {
   captions?: boolean;
+  overlayEngine?: OverlayEngine;
+  maxHeroOverlays?: number;
   homeDir?: string;
   env?: Record<string, string | undefined>;
 }
@@ -345,6 +348,10 @@ export function buildMediaManifest(
     audio: {
       duckingDb: style.audioCues.duckingDb,
       normalizeLufs: -14,
+    },
+    overlayPolicy: {
+      engine: options.overlayEngine ?? "auto",
+      maxHeroOverlays: options.maxHeroOverlays ?? 8,
     },
     scenes,
   });

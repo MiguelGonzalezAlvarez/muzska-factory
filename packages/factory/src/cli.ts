@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import {
   type MediaType,
   MediaTypeSchema,
+  type OverlayEngine,
+  OverlayEngineSchema,
   type Resolution,
   ResolutionSchema,
   ScriptDocumentSchema,
@@ -32,6 +34,7 @@ export interface ProduceCliCommand {
   voiceRefText?: string;
   scriptFile?: string;
   referenceBlueprintPath?: string;
+  overlayEngine?: OverlayEngine;
   captions: boolean;
   autoApprove: boolean;
   dryRun: boolean;
@@ -90,6 +93,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
     let voiceRefText: string | undefined;
     let scriptFile: string | undefined;
     let referenceBlueprintPath: string | undefined;
+    let overlayEngine: OverlayEngine | undefined;
     let captions = false;
     let autoApprove = true;
     let dryRun = false;
@@ -142,6 +146,9 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
             "--reference-blueprint requires a path to a ReferenceBlueprint JSON file",
           );
         referenceBlueprintPath = val;
+      } else if (arg === "--overlay-engine") {
+        const val = args[++i];
+        overlayEngine = OverlayEngineSchema.parse(val);
       } else if (arg === "--captions") {
         captions = true;
       } else if (arg === "--auto") {
@@ -180,6 +187,7 @@ export function parseCliArgs(argv: string[]): ParsedCliCommand {
       ...(voiceRefText ? { voiceRefText } : {}),
       ...(scriptFile ? { scriptFile } : {}),
       ...(referenceBlueprintPath ? { referenceBlueprintPath } : {}),
+      ...(overlayEngine ? { overlayEngine } : {}),
       captions,
       autoApprove,
       dryRun,
@@ -272,7 +280,7 @@ export function formatHelpText(): string {
     "Muzska89 'Poniendo a Parir' AI Video Software Factory CLI",
     "",
     "Usage:",
-    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 13] [--preview-minutes <N>] [--resolution 1080p|4k] [--style @champion] [--voice-provider auto|f5-spanish|local-clone|edge-tts|elevenlabs|gemini|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--reference-blueprint <path>] [--captions] [--interactive] [--dry-run] [--json]',
+    '  produce "<title>" [--type videogame|series|movie] [--min-minutes 13] [--preview-minutes <N>] [--resolution 1080p|4k] [--style @champion] [--voice-provider auto|f5-spanish|local-clone|edge-tts|elevenlabs|gemini|offline] [--voice-ref <path>] [--voice-ref-text <text-or-file>] [--reference-blueprint <path>] [--overlay-engine auto|hyperframes|pillow] [--captions] [--interactive] [--dry-run] [--json]',
     "  resume <runId> [--json]",
     "  status <runId> [--json]",
     "  registry list [--json]",
@@ -311,6 +319,7 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
       workspaceRoot,
       autoApprove: parsed.autoApprove,
       captions: parsed.captions,
+      overlayEngine: parsed.overlayEngine,
       scriptFile: parsed.scriptFile,
       onEvent: parsed.json
         ? undefined

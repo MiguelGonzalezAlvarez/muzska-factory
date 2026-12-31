@@ -4,9 +4,11 @@ import {
   type FormatMode,
   type HyperFrameAnimation,
   type HyperFrameOverlayType,
+  type HyperFramesTemplateId,
   MIN_PRODUCTION_DURATION_SECONDS,
   type MediaType,
   type MuzskaStyleDNA,
+  type OverlayEngine,
   type Polarity,
   type ReferenceBlueprint,
   type ResearchDossier,
@@ -68,6 +70,8 @@ interface SceneBlueprint {
   overlaySubtext?: string;
   overlayScore?: string;
   overlayBadge?: string;
+  overlayTemplateId?: HyperFramesTemplateId;
+  overlayEngine?: OverlayEngine;
   animation: HyperFrameAnimation;
   sfxCue: string;
   musicMood: string;
@@ -504,6 +508,8 @@ function buildDeterministicActs(
           ? `«¿Cómo te atreves a criticar ${title}?»`
           : "«Es una obra maestra incomprendida, no sabes nada»",
         overlayBadge: "RECIBO #1",
+        overlayTemplateId: "receipt-reveal",
+        overlayEngine: "auto",
         receiptSourceUrl: primarySourceUrl,
         animation: "pop",
         sfxCue: "vine-boom",
@@ -619,6 +625,8 @@ function buildDeterministicActs(
         overlayText: verifiedReceiptHeader,
         overlaySubtext: media.act2ReceiptSubtext,
         overlayBadge: "PRUEBA #2",
+        overlayTemplateId: isPraiseEssay ? "essay-timeline" : "receipt-reveal",
+        overlayEngine: "auto",
         receiptSourceUrl: primarySourceUrl,
         animation: "none",
         sfxCue: "crickets-deadpan",
@@ -727,6 +735,8 @@ function buildDeterministicActs(
         overlayType: "vision-sidebar",
         overlayText: "VIEJUNO VISION",
         overlaySubtext: "Fundamentos clásicos: 404",
+        overlayTemplateId: "ps2-gag",
+        overlayEngine: "auto",
         animation: "none",
         sfxCue: "metal-gear-alert",
         musicMood: "chiptune-arcade",
@@ -742,6 +752,8 @@ function buildDeterministicActs(
         overlayText: "CTRL+C -> CTRL+V",
         overlaySubtext: "Mismo diseño, distinto filtro azul",
         overlayBadge: "RECIBO #3",
+        overlayTemplateId: "callout-arrow",
+        overlayEngine: "auto",
         animation: "none",
         sfxCue: "record-scratch",
         musicMood: "salsa-ironic",
@@ -1026,6 +1038,8 @@ function buildDeterministicActs(
         overlayType: "punchline-card",
         overlayText: media.trollScore.toUpperCase(),
         overlaySubtext: media.trollVerdict,
+        overlayTemplateId: "scorecard-stamp",
+        overlayEngine: "auto",
         animation: "none",
         sfxCue: "vine-boom",
         musicMood: "dead-air",
@@ -1958,6 +1972,8 @@ function compileActsToScriptDocument(
           animation: scene.animation,
           score: scene.overlayScore,
           badge: scene.overlayBadge,
+          ...(scene.overlayTemplateId ? { templateId: scene.overlayTemplateId } : {}),
+          ...(scene.overlayEngine ? { engine: scene.overlayEngine } : {}),
         },
         sfxCue: scene.sfxCue,
         musicMood: scene.musicMood,
